@@ -370,6 +370,7 @@ def get_samples(run_id: str, page: int = 1, page_size: int = 20):
                                 prediction=item.get("prediction", ""),
                                 reference=item.get("reference"),
                                 confidence=item.get("scores", {}).get("confidence"),
+                                invalid_reason=item.get("invalid_reason"),
                                 explainability=None
                             ))
                         except Exception:
