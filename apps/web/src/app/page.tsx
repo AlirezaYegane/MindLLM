@@ -1,4 +1,5 @@
 import MQHeader from "@/components/MQHeader";
+import { MissionControl } from "@/components/MissionControl";
 
 export default function Home() {
   return (
@@ -16,37 +17,9 @@ export default function Home() {
           </p>
         </section>
 
-        {/* Cards Section */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {/* Card: Session Setup */}
-          <div className="bg-white rounded-2xl shadow-subtle p-6 flex flex-col h-72 border border-mq-sand-2">
-            <h2 className="text-[1.125rem] font-semibold mb-4 text-mq-charcoal border-b border-mq-sand-2 pb-3">
-              Session Setup
-            </h2>
-            <div className="flex-1 flex items-center justify-center text-mq-info/50 text-sm font-medium">
-              [Setup Placeholder]
-            </div>
-          </div>
-
-          {/* Card: Live Output */}
-          <div className="bg-white rounded-2xl shadow-subtle p-6 flex flex-col h-72 border border-mq-sand-2">
-            <h2 className="text-[1.125rem] font-semibold mb-4 text-mq-charcoal border-b border-mq-sand-2 pb-3">
-              Live Output
-            </h2>
-            <div className="flex-1 flex items-center justify-center text-mq-info/50 text-sm font-medium">
-              [Output Placeholder]
-            </div>
-          </div>
-
-          {/* Card: Health & Logs */}
-          <div className="bg-white rounded-2xl shadow-subtle p-6 flex flex-col h-72 border border-mq-sand-2">
-            <h2 className="text-[1.125rem] font-semibold mb-4 text-mq-charcoal border-b border-mq-sand-2 pb-3">
-              Health &amp; Logs
-            </h2>
-            <div className="flex-1 flex items-center justify-center text-mq-info/50 text-sm font-medium">
-              [Logs Placeholder]
-            </div>
-          </div>
+        {/* Mission Control Panel */}
+        <section className="w-full">
+          <MissionControl />
         </section>
       </main>
     </div>
