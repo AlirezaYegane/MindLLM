@@ -1,0 +1,55 @@
+encoder:
+  _target_: src.modules.NeuroscienceInformedAttention
+  n_fmri_tokens: 128
+  rank: 128
+  pe_method: gauss
+  token_dim: 1024
+  hidden_dim: 1024
+  n_mlp_layers: 4
+stage: fit
+seed: 42
+model_id: lmsys/vicuna-7b-v1.5
+checkpoint: checkpoints/mindllm-base.ckpt
+resume_id: null
+group: null
+run_name: null
+lora: false
+lr: 0.0001
+early_stop: true
+output_dir: outputs/
+trainer:
+  _target_: lightning.pytorch.Trainer
+  max_epochs: 50
+  check_val_every_n_epoch: 1
+  accumulate_grad_batches: 12
+  gradient_clip_val: 0.5
+  use_distributed_sampler: false
+  logger: false
+  callbacks:
+  - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+    monitor: val/token_loss
+    filename: '{epoch:02d}'
+  - _target_: lightning.pytorch.callbacks.LearningRateMonitor
+    logging_interval: step
+  - _target_: src.utils.callbacks.WatchModel
+  devices: 1
+  accelerator: gpu
+  precision: bf16-mixed
+data:
+  _target_: src.dataset.fMRIInstructionDataModule
+  task: vqa-v2
+  exclude: null
+  whole_brain: false
+  num_workers: 0
+  batch_size: 4
+  mixup: false
+  subjects:
+  - 1
+  train_samples: -1
+  nsd_version: 0
+  group_by_coco: true
+  split_val: true
+  split_seed: 42
+group_by_coco: false
+subjects:
+- 1

@@ -1,0 +1,381 @@
+/* ──────────────────────── Import Fonts ───────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=Work+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+
+/* ──────────────────────── Design Tokens (MQ Brand) ───────────────────────── */
+:root {
+    --mq-red:       #A6192E;
+    --mq-charcoal:  #373A36;
+    --mq-sand:      #EDEBE5;
+    --mq-sand-border: #D6D2C4;
+    --mq-info:      #415364;
+    --mq-success:   #009174;
+    --mq-alert:     #BC4700;
+    --mq-white:     #FFFFFF;
+    
+    /* Semantic mapping */
+    --bg-page:      var(--mq-sand);
+    --bg-card:      var(--mq-white);
+    --bg-header:    var(--mq-white);
+    --border:       var(--mq-sand-border);
+    --text-main:    var(--mq-charcoal);
+    --text-muted:   var(--mq-info);
+    --accent:       var(--mq-red);
+    
+    /* Status Colors */
+    --c-run:        var(--mq-success);
+    --c-wait:       var(--mq-info);
+    --c-err:        var(--mq-alert); 
+    --c-pause:      #6B7280;
+    --c-idle:       var(--text-muted);
+    
+    --radius:       16px;
+    --radius-pill:  999px;
+    --shadow-sm:    0 1px 2px rgba(0, 0, 0, 0.05);
+    --shadow:       0 4px 12px rgba(55, 58, 54, 0.08);
+}
+
+/* ──────────────────────── Global Typography & Background ───────────────────────────────── */
+body, .gradio-container {
+    background: var(--bg-page) !important;
+    color: var(--text-main) !important;
+    font-family: 'Work Sans', sans-serif !important;
+    font-size: 16px !important;
+    line-height: 1.625 !important;
+}
+
+/* ──────────────────────── Typography Hierarchy ──────────────────────── */
+h1 {
+    font-family: 'Work Sans', sans-serif !important;
+    font-size: 30px !important;
+    line-height: 40px !important;
+    font-weight: 600 !important;
+    color: var(--text-main) !important;
+    margin-bottom: 8px !important;
+}
+
+h2 {
+    font-family: 'Work Sans', sans-serif !important;
+    font-size: 28px !important;
+    line-height: 40px !important;
+    font-weight: 500 !important;
+    color: var(--text-main) !important;
+}
+
+h3, h4, h5, h6 {
+    font-family: 'Work Sans', sans-serif !important;
+    color: var(--text-main) !important;
+    font-weight: 500 !important;
+}
+
+.serif-subtitle {
+    font-family: 'Source Serif 4', serif !important;
+    font-size: 18px !important;
+    color: var(--text-muted) !important;
+    font-weight: 400 !important;
+}
+
+/* ──────────────────────── Header ───────────────────────────────── */
+.mq-header-container {
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border);
+    padding: 24px 32px;
+    margin: -16px -16px 24px -16px; /* Offset gradio padding */
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: var(--shadow-sm);
+    color: var(--text-main);
+}
+
+.mq-header-left {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mq-header-left h1 {
+    margin: 0 !important;
+}
+
+.mq-header-left p {
+    margin: 0;
+}
+
+.mq-header-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.mq-badge {
+    background: var(--mq-sand);
+    border: 1px solid var(--border);
+    padding: 4px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mq-badge-connected::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--mq-success);
+}
+
+.mq-badge-disconnected::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--mq-alert);
+}
+
+/* ──────────────────────── Quickstart Bar ───────────────────────────────── */
+.mq-quickstart-container {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 24px;
+    align-items: stretch;
+}
+
+.mq-step-card {
+    flex: 1;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mq-step-number {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 700;
+    color: var(--mq-info);
+}
+
+.mq-step-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    justify-content: center;
+}
+
+/* ──────────────────────── Cards (Panels) ────────────────────────────────── */
+.mq-card {
+    background: var(--bg-card) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius) !important;
+    padding: 20px 24px !important;
+    margin-bottom: 16px !important;
+    box-shadow: var(--shadow) !important;
+}
+.mq-card-title {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: var(--text-main) !important;
+    text-transform: none !important;
+    letter-spacing: normal !important;
+    margin-bottom: 16px !important;
+    padding-bottom: 12px !important;
+    border-bottom: 1px solid var(--border) !important;
+}
+
+/* ──────────────────────── Inputs / Labels ──────────────────────── */
+.gradio-container label,
+.gradio-container .svelte-1gfkn6j {
+    color: var(--text-main) !important;
+    font-size: 14px !important;
+    font-weight: 500 !important;
+}
+.gradio-container input,
+.gradio-container select,
+.gradio-container textarea {
+    background: var(--mq-white) !important;
+    border: 1px solid var(--border) !important;
+    color: var(--text-main) !important;
+    border-radius: 8px !important;
+    font-size: 16px !important;
+    padding: 10px 14px !important;
+    transition: all 0.2s ease;
+}
+.gradio-container input:focus,
+.gradio-container select:focus,
+.gradio-container textarea:focus {
+    border-color: var(--mq-info) !important;
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(65, 83, 100, 0.1) !important;
+}
+
+/* ──────────────────────── Buttons ──────────────────────────────── */
+.mq-actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 12px;
+}
+button.primary {
+    background: var(--accent) !important;
+    color: #fff !important;
+    font-weight: 600 !important;
+    border: none !important;
+    border-radius: var(--radius-pill) !important;
+    font-size: 18px !important;
+    line-height: 20px !important;
+    padding: 12px 24px !important;
+    transition: opacity 0.2s;
+}
+button.primary:hover {
+    opacity: 0.9 !important;
+}
+button.secondary, button.stop {
+    background: var(--mq-white) !important;
+    color: var(--text-main) !important;
+    font-weight: 500 !important;
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius-pill) !important;
+    font-size: 16px !important;
+    padding: 8px 16px !important;
+    transition: background 0.2s;
+}
+button.secondary:hover {
+    background: var(--mq-sand) !important;
+}
+button.stop {
+    border-color: var(--mq-alert) !important;
+    color: var(--mq-alert) !important;
+}
+button.stop:hover {
+    background: rgba(188, 71, 0, 0.05) !important;
+}
+button:disabled {
+    opacity: 0.4 !important;
+    pointer-events: none !important;
+    cursor: not-allowed;
+}
+
+/* ──────────────────────── Decoded output ───────────────────────── */
+#decoded-text {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+#decoded-text textarea {
+    font-size: 20px !important;
+    line-height: 1.6 !important;
+    color: var(--text-main) !important;
+    font-weight: 400 !important;
+    min-height: 160px !important;
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    resize: none !important;
+}
+
+.mq-provenance {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+    margin-top: 16px;
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.mq-provenance span {
+    font-family: monospace;
+    background: var(--mq-sand);
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+/* ──────────────────────── Progress / Sliders ──────────────────────── */
+input[type=range] {
+    accent-color: var(--mq-info) !important;
+}
+#buf-slider input[type=range]::-webkit-slider-runnable-track {
+    background: var(--mq-sand-border) !important;
+    height: 6px;
+    border-radius: 3px;
+}
+
+/* ──────────────────────── Tables / Dataframes ────────────────────────────────── */
+.gradio-container table {
+    width: 100%;
+    font-size: 14px !important;
+    border-collapse: collapse !important;
+}
+.gradio-container th {
+    color: var(--mq-info) !important;
+    background: var(--mq-sand) !important;
+    font-weight: 600 !important;
+    text-transform: none !important;
+    font-size: 13px !important;
+    padding: 12px 14px !important;
+    border-bottom: 1px solid var(--border) !important;
+    text-align: left !important;
+}
+.gradio-container td {
+    padding: 10px 14px !important;
+    border-bottom: 1px solid var(--border) !important;
+    color: var(--text-main) !important;
+}
+.gradio-container tr:hover td {
+    background: var(--bg-page) !important;
+    cursor: pointer;
+}
+
+/* ──────────────────────── Error / Empty States ─────────────────────────── */
+#error-banner {
+    background: rgba(188, 71, 0, 0.1);
+    border-left: 4px solid var(--mq-alert);
+    padding: 12px 16px;
+    color: var(--mq-alert);
+    font-size: 14px;
+    font-weight: 500;
+    display: none;
+    margin-bottom: 16px;
+    border-radius: 0 4px 4px 0;
+}
+#error-banner.visible { display: block; }
+
+.mq-empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+    font-size: 15px;
+    background: var(--mq-sand);
+    border-radius: var(--radius);
+    border: 1px dashed var(--border);
+}
+
+/* ──────────────────────── Run Log ───────────────────────────── */
+#run-log textarea {
+    font-family: monospace !important;
+    font-size: 12px !important;
+    color: var(--mq-info) !important;
+    background: var(--mq-sand) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 6px !important;
+    padding: 12px !important;
+}
+
+/* Hide Default Footer */
+footer.svelte-1rjryqp {
+    display: none !important;
+}
