@@ -40,6 +40,8 @@ const mockLogs: LogEntry[] = [
 
 export function MissionControl() {
     const [status, setStatus] = useState<SessionStatus>("Idle");
+    const [dataSource, setDataSource] = useState<"Mock" | "API">("API");
+    const [currentRunId, setCurrentRunId] = useState<string | null>(null);
 
     // Streaming State
     const [healthData, setHealthData] = useState<HealthDataPoint[]>([{ time: "0s", latency: 50, tokensPerSec: 0, confidence: 0 }]);
@@ -47,9 +49,81 @@ export function MissionControl() {
     const [outputBuffer, setOutputBuffer] = useState<string>("");
     const [history, setHistory] = useState<string[]>([]);
 
-    // Simulation loop
+    // API Mode Simulation Loop
     useEffect(() => {
-        if (status !== "Running") return;
+        if (status !== "Running" || dataSource !== "API" || !currentRunId) return;
+
+        // 1. Setup SSE for logs
+        const eventSource = new EventSource(`http://localhost:8000/runs/${currentRunId}/logs/stream`);
+
+        eventSource.addEventListener("status", (e) => {
+            try {
+                const data = JSON.parse(e.data);
+                if (data.status === "done") {
+                    eventSource.close();
+                    setStatus("Idle");
+                }
+            } catch (err) { }
+        });
+
+        eventSource.addEventListener("log", (e) => {
+            try {
+                const data = JSON.parse(e.data);
+                setLogs(prev => [...prev, {
+                    id: Math.random().toString(),
+                    timestampLabel: data.ts,
+                    message: data.message,
+                    level: data.level || "info"
+                }]);
+            } catch (err) { }
+        });
+
+        // 2. Poll health and samples
+        const interval = setInterval(async () => {
+            try {
+                // Fetch metrics/health
+                const metricsRes = await fetch(`http://localhost:8000/runs/${currentRunId}/metrics`);
+                if (metricsRes.ok) {
+                    const mData = await metricsRes.json();
+                    if (mData.final) {
+                        setHealthData(prev => {
+                            const newData = [...prev];
+                            if (newData.length > 20) newData.shift();
+                            newData.push({
+                                time: new Date().toLocaleTimeString(),
+                                latency: mData.final.latency_ms_mean || 50,
+                                tokensPerSec: mData.final.latency_ms_mean ? 1000 / mData.final.latency_ms_mean : 0,
+                                confidence: mData.final.confidence_mean || 0.5
+                            });
+                            return newData;
+                        });
+                    }
+                }
+
+                // Fetch samples
+                const samplesRes = await fetch(`http://localhost:8000/runs/${currentRunId}/samples?page=1&page_size=20`);
+                if (samplesRes.ok) {
+                    const sData = await samplesRes.json();
+                    if (sData.items && sData.items.length > 0) {
+                        const newHistory = sData.items.map((i: any) => i.prediction);
+                        setHistory(newHistory.slice(1));
+                        setOutputBuffer(newHistory[0] || "");
+                    }
+                }
+            } catch (e) {
+                console.error(e);
+            }
+        }, 1000);
+
+        return () => {
+            eventSource.close();
+            clearInterval(interval);
+        };
+    }, [status, dataSource, currentRunId]);
+
+    // Mock Simulation loop
+    useEffect(() => {
+        if (status !== "Running" || dataSource !== "Mock") return;
 
         let timeTick = 0;
 
@@ -109,23 +183,101 @@ export function MissionControl() {
         return () => clearInterval(interval);
     }, [status]);
 
-    const handleStart = () => {
-        setStatus("Running");
-        setLogs(prev => [...prev, {
-            id: "start", timestampLabel: new Date().toLocaleTimeString(), message: "Session Started. Beginning stream.", level: "success"
-        }]);
+    const handleStart = async () => {
+        if (dataSource === "Mock") {
+            setStatus("Running");
+            setLogs(prev => [...prev, {
+                id: "start", timestampLabel: new Date().toLocaleTimeString(), message: "Session Started. Beginning stream.", level: "success"
+            }]);
+        } else {
+            try {
+                const res = await fetch("http://localhost:8000/session/start", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        task: "Brain Captioning (COCO)",
+                        subject: "Subject 01",
+                        mode: "static",
+                        prompt: "Describe what the subject is seeing."
+                    })
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    setCurrentRunId(data.run_id);
+                    setStatus("Running");
+                    setLogs([{
+                        id: "start", timestampLabel: new Date().toLocaleTimeString(), message: `Session ${data.run_id} Started via API.`, level: "success"
+                    }]);
+                    setHealthData([]);
+                    setOutputBuffer("");
+                    setHistory([]);
+                }
+            } catch (err) {
+                console.error("API Error:", err);
+            }
+        }
     };
 
-    const handleStop = () => {
-        setStatus("Idle");
-        setLogs(prev => [...prev, {
-            id: "stop", timestampLabel: new Date().toLocaleTimeString(), message: "Session Stopped by user.", level: "info"
-        }]);
+    const handleStop = async () => {
+        if (dataSource === "Mock") {
+            setStatus("Idle");
+            setLogs(prev => [...prev, {
+                id: "stop", timestampLabel: new Date().toLocaleTimeString(), message: "Session Stopped by user.", level: "info"
+            }]);
+        } else {
+            if (currentRunId) {
+                try {
+                    await fetch("http://localhost:8000/session/stop", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ run_id: currentRunId })
+                    });
+                } catch (err) { }
+            }
+            setStatus("Idle");
+            setLogs(prev => [...prev, {
+                id: "stop", timestampLabel: new Date().toLocaleTimeString(), message: "Session Stopped via API.", level: "info"
+            }]);
+        }
     };
 
     return (
         <div className="flex flex-col gap-10">
-            <StatusChips status={status} />
+            <div className="flex justify-between items-center">
+                <StatusChips status={status} />
+                <div className="flex items-center gap-3">
+                    <span className="text-sm font-semibold text-mq-charcoal">Data Source:</span>
+                    <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg">
+                        <button
+                            onClick={() => { setDataSource("Mock"); setStatus("Idle"); }}
+                            className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${dataSource === "Mock" ? "bg-white text-mq-charcoal shadow" : "text-gray-500 hover:text-mq-charcoal"}`}
+                        >
+                            Mock
+                        </button>
+                        <button
+                            onClick={() => { setDataSource("API"); setStatus("Idle"); }}
+                            className={`px-3 py-1 rounded text-xs font-semibold transition-colors ${dataSource === "API" ? "bg-white text-mq-charcoal shadow" : "text-gray-500 hover:text-mq-charcoal"}`}
+                        >
+                            API
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {currentRunId && (
+                <div className="text-xs bg-mq-sand text-mq-charcoal py-2 px-4 rounded-lg shadow-subtle border border-mq-sand-2 flex justify-between items-center font-mono">
+                    <span>Active Run ID: <strong>{currentRunId}</strong></span>
+                    {dataSource === "API" && status === "Running" && (
+                        <span className="flex items-center gap-2">
+                            <span className="relative flex h-2 w-2">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-mq-red opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-mq-red"></span>
+                            </span>
+                            Live Syncing
+                        </span>
+                    )}
+                </div>
+            )}
 
             <Quickstart status={status} onStart={handleStart} onStop={handleStop} />
 
