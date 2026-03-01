@@ -7,6 +7,7 @@ export type RunSummary = {
     mode: 'fmri_static' | 'fmri_timeseries' | null;
     checkpoint: string | null;
     status: 'done' | 'running' | 'failed' | 'unknown';
+    kind?: string | null;
 };
 
 export type RunDetailPipeline = {
@@ -84,4 +85,28 @@ export async function getSamples(id: string, page = 1, pageSize = 20): Promise<S
 
 export function getStreamUrl(id: string): string {
     return `${BASE_URL}/runs/${id}/logs/stream`;
+}
+
+export type EvalStartRequest = {
+    base_run_id: string;
+    task: string;
+    split: string;
+    max_samples?: number;
+    eval_run_id?: string;
+};
+
+export async function startEval(req: EvalStartRequest): Promise<{ eval_run_id: string, job_id: string, status: string }> {
+    const res = await fetch(`${BASE_URL}/eval/start`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(req),
+    });
+    if (!res.ok) throw new Error('Failed to start evaluation');
+    return res.json();
+}
+
+export function getJobStreamUrl(jobId: string): string {
+    return `${BASE_URL}/jobs/${jobId}/stream`;
 }

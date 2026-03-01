@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, useRef, use } from "react";
-import { getRun, getMetrics, getSamples, getStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem } from "@/lib/api";
+import { getRun, getMetrics, getSamples, getStreamUrl, startEval, getJobStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem } from "@/lib/api";
 import MQHeader from "@/components/MQHeader";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Terminal, Activity, FileText } from "lucide-react";
+import { ArrowLeft, RefreshCw, Terminal, Activity, FileText, PlayCircle, X } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 
 import { useParams } from "next/navigation";
@@ -25,6 +25,18 @@ export default function RunDetailPage() {
     const [progress, setProgress] = useState<{ stage: string, current: number, total: number } | null>(null);
     const [streamStatus, setStreamStatus] = useState<string>("connecting");
     const logsEndRef = useRef<HTMLDivElement>(null);
+
+    // Eval Job State
+    const [showEvalModal, setShowEvalModal] = useState(false);
+    const [evalTask, setEvalTask] = useState<string>("captioning");
+    const [evalSplit, setEvalSplit] = useState<string>("val");
+    const [evalMaxSamples, setEvalMaxSamples] = useState<number>(200);
+    const [activeJobId, setActiveJobId] = useState<string | null>(null);
+    const [completedEvalRunId, setCompletedEvalRunId] = useState<string | null>(null);
+    const [jobStreamStatus, setJobStreamStatus] = useState<string>("");
+    const [jobLogs, setJobLogs] = useState<{ ts: string, level: string, message: string }[]>([]);
+    const [jobProgress, setJobProgress] = useState<{ stage: string, current: number, total: number } | null>(null);
+    const jobLogsEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (!run_id) return;
@@ -82,6 +94,63 @@ export default function RunDetailPage() {
         return () => es.close();
     }, [run_id]);
 
+    useEffect(() => {
+        if (!activeJobId) return;
+
+        const es = new EventSource(getJobStreamUrl(activeJobId));
+
+        es.addEventListener("log", (e) => {
+            const data = JSON.parse(e.data);
+            setJobLogs(prev => [...prev, data]);
+            jobLogsEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        });
+
+        es.addEventListener("progress", (e) => {
+            setJobProgress(JSON.parse(e.data));
+        });
+
+        es.addEventListener("status", (e) => {
+            const data = JSON.parse(e.data);
+            setJobStreamStatus(data.status);
+            if (data.status === "done" || data.status === "failed") {
+                es.close();
+                if (data.status === "done") {
+                    // Try to extract the eval run id from the last successful log or from a state if we had it
+                    // The POST request gives us the ID initially though, so we already have it mounted potentially
+                }
+            }
+        });
+
+        es.onerror = () => {
+            setJobStreamStatus("error");
+            es.close();
+        };
+
+        return () => es.close();
+    }, [activeJobId]);
+
+    const handleRunEvalSubmit = async () => {
+        try {
+            setJobLogs([]);
+            setJobProgress(null);
+            setJobStreamStatus("starting");
+            setCompletedEvalRunId(null);
+
+            const req = {
+                base_run_id: run_id,
+                task: evalTask,
+                split: evalSplit,
+                max_samples: evalMaxSamples
+            };
+            const res = await startEval(req);
+            setCompletedEvalRunId(res.eval_run_id);
+            setActiveJobId(res.job_id);
+        } catch (err) {
+            console.error(err);
+            setJobStreamStatus("failed to start");
+        }
+    };
+
     if (error || !run_id) {
         return (
             <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
@@ -124,9 +193,19 @@ export default function RunDetailPage() {
 
                 {/* Header */}
                 <div>
-                    <Link href="/runs" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-mq-red mb-4 transition-colors">
-                        <ArrowLeft className="w-4 h-4 mr-1" /> Back to Registry
-                    </Link>
+                    <div className="flex items-center justify-between mb-4">
+                        <Link href="/runs" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-mq-red transition-colors">
+                            <ArrowLeft className="w-4 h-4 mr-1" /> Back to Registry
+                        </Link>
+                        {run.run.kind !== 'eval' && run.run.status === 'done' && (
+                            <button
+                                onClick={() => setShowEvalModal(true)}
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-mq-red hover:bg-[#8A1525] text-white text-sm font-medium rounded-md shadow-sm transition-colors"
+                            >
+                                <PlayCircle className="w-4 h-4" /> Run Evaluation
+                            </button>
+                        )}
+                    </div>
                     <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                         <div>
                             <h1 className="text-3xl font-bold text-mq-charcoal tracking-tight flex items-center gap-3">
@@ -136,6 +215,11 @@ export default function RunDetailPage() {
                             <p className="text-gray-500 mt-1 font-mono text-sm">{run.run.run_id}</p>
                         </div>
                         <div className="flex items-center gap-3">
+                            {run.run.kind && (
+                                <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                    {run.run.kind.toUpperCase()}
+                                </span>
+                            )}
                             <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold shadow-sm ${run.run.status === 'done' ? 'bg-green-100 text-green-800 border border-green-200' :
                                 run.run.status === 'running' ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' :
                                     'bg-red-100 text-red-800 border border-red-200'
@@ -323,6 +407,150 @@ export default function RunDetailPage() {
                         </div>
                     </div>
                 </div>
+
+                {/* Eval Modal */}
+                {showEvalModal && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+                        <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full flex flex-col overflow-hidden border border-gray-200">
+                            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
+                                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                                    <PlayCircle className="w-5 h-5 text-mq-red" />
+                                    Launch Evaluation Job
+                                </h2>
+                                {!activeJobId || jobStreamStatus === "done" ? (
+                                    <button onClick={() => setShowEvalModal(false)} className="text-gray-400 hover:text-gray-600 transition-colors">
+                                        <X className="w-6 h-6" />
+                                    </button>
+                                ) : null}
+                            </div>
+
+                            <div className="p-6">
+                                {!activeJobId || jobStreamStatus === "" ? (
+                                    <div className="space-y-5">
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Task Type</label>
+                                                <select
+                                                    value={evalTask}
+                                                    onChange={e => setEvalTask(e.target.value)}
+                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                >
+                                                    <option value="captioning">Captioning (BLEU, ROUGE, Exact)</option>
+                                                    <option value="qa">QA / VQA (Accuracy)</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Dataset Split</label>
+                                                <select
+                                                    value={evalSplit}
+                                                    onChange={e => setEvalSplit(e.target.value)}
+                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                >
+                                                    <option value="val">Validation Split</option>
+                                                    <option value="test">Test Split</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Max Samples</label>
+                                            <input
+                                                type="number"
+                                                value={evalMaxSamples}
+                                                onChange={e => setEvalMaxSamples(parseInt(e.target.value) || 200)}
+                                                className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                placeholder="e.g. 200"
+                                            />
+                                            <p className="mt-1 text-xs text-gray-500">Limit the number of samples for rapid prototyping.</p>
+                                        </div>
+
+                                        <div className="flex justify-end pt-4 border-t border-gray-100">
+                                            <button
+                                                onClick={() => setShowEvalModal(false)}
+                                                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 mr-3"
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                onClick={handleRunEvalSubmit}
+                                                className="px-4 py-2 text-sm font-medium text-white bg-mq-red border border-transparent rounded-md shadow-sm hover:bg-[#8A1525]"
+                                            >
+                                                Start Compute
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4">
+                                        {/* Progress Modal Body */}
+                                        <div className="bg-[#1E1E1E] rounded-xl shadow-inner border border-gray-800 flex flex-col overflow-hidden h-[250px]">
+                                            <div className="bg-[#2D2D2D] px-4 py-2 flex items-center justify-between border-b border-black/50">
+                                                <div className="flex items-center gap-2 text-gray-300 text-xs font-mono font-bold tracking-wider">
+                                                    <Terminal className="w-4 h-4" />
+                                                    EVAL JOB LOGS
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    {jobStreamStatus === 'running' || jobStreamStatus === 'starting' ? (
+                                                        <span className="flex h-2 w-2 relative">
+                                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+                                                        </span>
+                                                    ) : (
+                                                        <span className="h-2 w-2 rounded-full bg-gray-500"></span>
+                                                    )}
+                                                    <span className="text-[10px] text-gray-400 uppercase">{jobStreamStatus}</span>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex-1 overflow-y-auto p-4 space-y-1 font-mono text-[11px] leading-relaxed">
+                                                {jobLogs.map((log, i) => (
+                                                    <div key={i} className="flex gap-3 hover:bg-white/5 px-1 -mx-1 rounded transition-colors">
+                                                        <span className="text-gray-500 shrink-0 select-none">[{log.ts}]</span>
+                                                        <span className={`
+                                                            ${log.level === 'error' ? 'text-red-400' : ''}
+                                                            ${log.level === 'warn' ? 'text-yellow-400' : ''}
+                                                            ${log.level === 'success' ? 'text-green-400' : 'text-gray-300'}
+                                                            break-all
+                                                        `}>
+                                                            {log.message}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                                <div ref={jobLogsEndRef} />
+                                            </div>
+
+                                            {jobProgress && jobStreamStatus !== 'done' && (
+                                                <div className="bg-blue-900/30 border-t border-blue-800/50 p-3">
+                                                    <div className="flex justify-between text-xs font-mono text-blue-200 mb-2 drop-shadow">
+                                                        <span className="uppercase tracking-wider font-bold">{jobProgress.stage}</span>
+                                                        <span>{jobProgress.current} / {jobProgress.total}</span>
+                                                    </div>
+                                                    <div className="h-1.5 w-full bg-black/50 rounded-full overflow-hidden">
+                                                        <div
+                                                            className="h-full bg-blue-500 rounded-full transition-all duration-300 ease-out"
+                                                            style={{ width: `${(jobProgress.current / jobProgress.total) * 100}%` }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {jobStreamStatus === 'done' && completedEvalRunId && (
+                                            <div className="mt-4 p-4 bg-green-50 border border-green-200 rounded-lg text-center">
+                                                <p className="text-green-800 font-medium mb-3">Evaluation Complete!</p>
+                                                <Link
+                                                    href={`/runs/${completedEvalRunId}`}
+                                                    onClick={() => setShowEvalModal(false)}
+                                                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-700 text-white text-sm font-bold rounded shadow transition-colors"
+                                                >
+                                                    View Eval Run {completedEvalRunId}
+                                                </Link>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
 
             </main>
         </div>
