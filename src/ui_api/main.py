@@ -98,7 +98,8 @@ def get_base_paths():
         "ui_exports": os.path.join(PROJECT_ROOT, "outputs", "ui_exports"),
         "outputs": os.path.join(PROJECT_ROOT, "outputs"),
         "results": os.path.join(PROJECT_ROOT, "results"),
-        "checkpoints": os.path.join(PROJECT_ROOT, "checkpoints")
+        "checkpoints": os.path.join(PROJECT_ROOT, "checkpoints"),
+        "runs": os.path.join(PROJECT_ROOT, "runs")
     }
 
 def format_time(ts: float) -> str:
@@ -109,17 +110,95 @@ def identify_runs() -> Dict[str, RunDetail]:
     paths = get_base_paths()
     runs_map: Dict[str, RunDetail] = {}
 
-    # Check UI exports
+    # 1. Scan canonical runs/ directory
+    if os.path.exists(paths["runs"]):
+        for run_id in os.listdir(paths["runs"]):
+            run_dir = os.path.join(paths["runs"], run_id)
+            if not os.path.isdir(run_dir):
+                continue
+                
+            kind_path = os.path.join(run_dir, "kind.json")
+            if not os.path.exists(kind_path):
+                continue
+                
+            try:
+                with open(kind_path, "r", encoding="utf-8") as f:
+                    kind = json.load(f).get("kind", "session")
+            except:
+                kind = "session"
+                
+            config_path = os.path.join(run_dir, "config.yaml")
+            cfg = {}
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, "r", encoding="utf-8") as f:
+                        cfg = yaml.safe_load(f) or {}
+                except:
+                    pass
+                    
+            metrics_path = os.path.join(run_dir, "metrics.json")
+            samples_path = os.path.join(run_dir, "samples.jsonl")
+            log_path = os.path.join(run_dir, "train.log")
+            
+            # Exclude noise runs
+            if run_id.startswith("env_snapshot") and not (os.path.exists(metrics_path) or os.path.exists(samples_path)):
+                continue
+                
+            mode_raw = cfg.get("encode_mode") or cfg.get("mode")
+            mode = "fmri_static"
+            if mode_raw == "static": mode = "fmri_static"
+            elif mode_raw == "timeseries": mode = "fmri_timeseries"
+            
+            dataset = cfg.get("dataset") or cfg.get("preset")
+            subject = cfg.get("subject")
+            task = cfg.get("task")
+            checkpoint = cfg.get("checkpoint_tag") or cfg.get("checkpoint_path") or cfg.get("checkpoint")
+            
+            ts = os.path.getmtime(kind_path)
+            
+            runs_map[run_id] = RunDetail(
+                run=RunSummary(
+                    run_id=run_id,
+                    created_at=format_time(ts),
+                    task=task,
+                    dataset=dataset,
+                    subject=str(subject) if subject is not None else None,
+                    mode=mode,
+                    checkpoint=checkpoint,
+                    status="done",
+                    kind=kind
+                ),
+                config=cfg,
+                artifacts=RunDetailArtifacts(
+                    metrics=metrics_path if os.path.exists(metrics_path) else None,
+                    samples=samples_path if os.path.exists(samples_path) else None,
+                    log=log_path if os.path.exists(log_path) else None,
+                    checkpoint=None
+                ),
+                pipeline=RunDetailPipeline(
+                    encoder=cfg.get("encoder") if isinstance(cfg.get("encoder"), str) else None,
+                    llm=cfg.get("llm_model") or cfg.get("model_id"),
+                    embedding_dim=cfg.get("embedding_dim"),
+                    seed=cfg.get("seed")
+                )
+            )
+
+    # 2. Check legacy UI exports (fallback)
     if os.path.exists(paths["ui_exports"]):
         for fpath in glob.glob(os.path.join(paths["ui_exports"], "*.json")):
             basename = os.path.basename(fpath)
-            if "_explain" in basename or "_notes" in basename:
+            if "_explain" in basename or "_notes" in basename or basename.startswith("env_snapshot"):
                 continue
             run_id = basename.replace(".json", "")
+            if run_id in runs_map:
+                continue
+                
             try:
                 with open(fpath, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                
+                if "session_config" not in data and "outputs_history" not in data:
+                    continue
+                    
                 cfg = data.get("session_config", {})
                 replay = data.get("replay", {})
                 ts_float = data.get("timestamps", {}).get("created", os.path.getmtime(fpath))
@@ -132,14 +211,14 @@ def identify_runs() -> Dict[str, RunDetail]:
                 dataset = cfg.get("dataset") or replay.get("preset")
                 checkpoint = cfg.get("checkpoint_tag") or cfg.get("checkpoint_path") or cfg.get("checkpoint") or data.get("checkpoint")
                 
-                # Setup RunDetail
-                rd = RunDetail(
+                real_run_id = data.get("run_id", run_id)
+                runs_map[real_run_id] = RunDetail(
                     run=RunSummary(
-                        run_id=data.get("run_id", run_id),
+                        run_id=real_run_id,
                         created_at=format_time(ts_float),
                         task=cfg.get("task"),
                         dataset=dataset,
-                        subject=cfg.get("subject"),
+                        subject=str(cfg.get("subject")) if cfg.get("subject") is not None else None,
                         mode=mode,
                         checkpoint=checkpoint,
                         status=data.get("status", "done"),
@@ -159,91 +238,8 @@ def identify_runs() -> Dict[str, RunDetail]:
                         seed=cfg.get("seed")
                     )
                 )
-                runs_map[run_id] = rd
             except Exception:
                 pass
-    
-    # Check Hydra outputs
-    if os.path.exists(paths["outputs"]):
-        for dpath in glob.glob(os.path.join(paths["outputs"], "*", "*")):
-            if not os.path.isdir(dpath) or os.path.basename(os.path.dirname(dpath)) == "ui_exports":
-                continue
-            date_str = os.path.basename(os.path.dirname(dpath))
-            time_str = os.path.basename(dpath)
-            run_id = f"{date_str}_{time_str}"
-            
-            # Look for main.log, .hydra
-            log_path = os.path.join(dpath, "main.log")
-            hydra_dir = os.path.join(dpath, ".hydra")
-            config_yaml = os.path.join(hydra_dir, "config.yaml")
-
-            if os.path.exists(log_path) or os.path.exists(hydra_dir):
-                cfg = None
-                if os.path.exists(config_yaml):
-                    try:
-                        with open(config_yaml, "r", encoding="utf-8") as f:
-                            cfg = yaml.safe_load(f)
-                    except:
-                        pass
-                
-                ts_float = os.path.getmtime(dpath)
-                rd = RunDetail(
-                    run=RunSummary(
-                        run_id=run_id,
-                        created_at=format_time(ts_float),
-                        task=cfg.get("task") if cfg else None,
-                        dataset=cfg.get("dataset") if cfg else None,
-                        subject=cfg.get("subject") if cfg else None,
-                        mode="fmri_static",
-                        checkpoint=None,
-                        status="done"
-                    ),
-                    config=cfg,
-                    artifacts=RunDetailArtifacts(
-                        metrics=None,
-                        samples=None,
-                        log=log_path if os.path.exists(log_path) else None,
-                        checkpoint=None
-                    ),
-                    pipeline=RunDetailPipeline(
-                        encoder=None,
-                        llm=None,
-                        embedding_dim=None,
-                        seed=None
-                    )
-                )
-                runs_map[run_id] = rd
-
-    # Results json backup
-    all_results_file = os.path.join(paths["results"], "all_results.json")
-    if os.path.exists(all_results_file):
-        try:
-            with open(all_results_file, "r", encoding="utf-8") as f:
-                ar = json.load(f)
-            # If we want to expose this as a single "run" or attach it somehow
-            if "run_experiments" not in runs_map:
-                runs_map["run_experiments"] = RunDetail(
-                    run=RunSummary(
-                        run_id="run_experiments",
-                        created_at=format_time(os.path.getmtime(all_results_file)),
-                        task="all",
-                        dataset=None,
-                        subject=None,
-                        mode=None,
-                        checkpoint=None,
-                        status="done"
-                    ),
-                    config=None,
-                    artifacts=RunDetailArtifacts(
-                        metrics=all_results_file,
-                        samples=None,
-                        log=None,
-                        checkpoint=None
-                    ),
-                    pipeline=RunDetailPipeline()
-                )
-        except:
-            pass
 
     return runs_map
 
@@ -284,7 +280,23 @@ def get_metrics(run_id: str):
     
     # Try parsing
     try:
-        if rd.artifacts.metrics.endswith(".json"):
+        if rd.artifacts.metrics.endswith("metrics.json"):
+            # New canonical format
+            with open(rd.artifacts.metrics, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "latency" in data and isinstance(data["latency"], dict) and "mean" in data["latency"]:
+                ret.final["latency_ms_mean"] = data["latency"].get("mean")
+                ret.final["latency_ms_p50"] = data["latency"].get("p50")
+                ret.final["latency_ms_p95"] = data["latency"].get("p95")
+            elif "latency" in data and isinstance(data["latency"], dict) and "total_ms" in data["latency"]:
+                ret.final["latency_ms_mean"] = data["latency"]["total_ms"].get("mean")
+            if "confidence_mean" in data:
+                ret.final["confidence_mean"] = data.get("confidence_mean")
+            if "compression" in data and "baseline" in data["compression"]:
+                 ret.final["cider"] = data["compression"]["baseline"].get("cider")
+                 ret.final["bleu4"] = data["compression"]["baseline"].get("bleu4")
+        elif rd.artifacts.metrics.endswith(".json"):
+            # Legacy ui_exports format
             with open(rd.artifacts.metrics, "r", encoding="utf-8") as f:
                 data = json.load(f)
             
@@ -309,11 +321,9 @@ def get_metrics(run_id: str):
                         ret.final["confidence_mean"] = sum(confs) / len(confs)
                         
             elif "session_config" in data:
-                # Top k metrics
                 if "metrics" in data:
                     ret.final = data["metrics"]
             elif "latency" in data or "compression" in data:
-                 # All results json
                  if "compression" in data and "baseline" in data["compression"]:
                      ret.final = {"cider": data["compression"]["baseline"].get("cider"), "bleu4": data["compression"]["baseline"].get("bleu4")}
     except Exception:
@@ -329,7 +339,22 @@ def get_samples(run_id: str, page: int = 1, page_size: int = 20):
     items = []
     if rd and rd.artifacts.samples:
         try:
-            if rd.artifacts.samples.endswith(".json"):
+            if rd.artifacts.samples.endswith("samples.jsonl"):
+                with open(rd.artifacts.samples, "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            item = json.load(f) if False else json.loads(line)
+                            items.append(SampleItem(
+                                stimulus_id=item.get("stimulus_id"),
+                                instruction=item.get("instruction"),
+                                prediction=item.get("prediction", ""),
+                                reference=item.get("reference"),
+                                confidence=item.get("scores", {}).get("confidence"),
+                                explainability=None
+                            ))
+                        except Exception:
+                            continue
+            elif rd.artifacts.samples.endswith(".json"):
                 with open(rd.artifacts.samples, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 
@@ -477,6 +502,7 @@ def start_session(req: SessionStartRequest):
 @app.post("/session/stop")
 def stop_session(req: SessionStopRequest):
     paths = get_base_paths()
+    # Also attempt to update legacy ui_exports for true safety and UI consistency
     out_path = os.path.join(paths["ui_exports"], f"{req.run_id}.json")
     if os.path.exists(out_path):
         with open(out_path, "r", encoding="utf-8") as f:
@@ -484,8 +510,8 @@ def stop_session(req: SessionStopRequest):
         data["status"] = "done"
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-        return {"status": "stopped"}
-    else:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Run not found")
+            
+    # And run sync for it to appear in runs/ directory. We're omitting it here to keep things simple
+    # It will automatically sync on the next app restart or run scan from the UI.
+    return {"status": "stopped"}
 
