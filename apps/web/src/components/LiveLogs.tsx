@@ -3,7 +3,7 @@ import { Terminal, ToggleLeft, ToggleRight } from "lucide-react";
 
 interface LogEntry {
     id: string;
-    timestamp: string;
+    timestampLabel: string;
     message: string;
     level: "info" | "success" | "alert" | "debug";
 }
@@ -49,7 +49,7 @@ export function LiveLogs({ logs }: LiveLogsProps) {
 
                     return (
                         <div key={log.id} className="flex gap-3 hover:bg-white/5 px-2 py-0.5 rounded ml-[-8px]">
-                            <span className="text-gray-500 shrink-0">{log.timestamp}</span>
+                            <span className="text-gray-500 shrink-0">{log.timestampLabel}</span>
                             <span className={`${colorClass} font-bold shrink-0 w-16 uppercase`}>[{log.level}]</span>
                             <span className="text-gray-300 break-words">{log.message}</span>
                         </div>

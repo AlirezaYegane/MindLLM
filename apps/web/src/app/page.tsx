@@ -1,5 +1,22 @@
 import MQHeader from "@/components/MQHeader";
-import { MissionControl } from "@/components/MissionControl";
+import dynamic from "next/dynamic";
+
+const Skeleton = () => (
+  <div className="flex flex-col gap-10 w-full animate-pulse">
+    <div className="h-8 w-48 bg-gray-200 rounded-full"></div>
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="h-64 bg-gray-100 border border-gray-200 rounded-[16px]"></div>
+      <div className="h-64 bg-gray-100 border border-gray-200 rounded-[16px]"></div>
+      <div className="h-64 bg-gray-100 border border-gray-200 rounded-[16px]"></div>
+    </div>
+    <div className="h-[600px] w-full bg-gray-100 border border-gray-200 rounded-[16px]"></div>
+  </div>
+);
+
+const MissionControl = dynamic(() => import("@/components/MissionControl").then(m => m.MissionControl), {
+  ssr: false,
+  loading: () => <Skeleton />
+});
 
 export default function Home() {
   return (
@@ -22,6 +39,6 @@ export default function Home() {
           <MissionControl />
         </section>
       </main>
-    </div>
+    </div >
   );
 }

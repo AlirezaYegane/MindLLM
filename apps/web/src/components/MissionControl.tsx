@@ -19,7 +19,7 @@ interface HealthDataPoint {
 
 interface LogEntry {
     id: string;
-    timestamp: string;
+    timestampLabel: string;
     message: string;
     level: "info" | "success" | "alert" | "debug";
 }
@@ -34,8 +34,8 @@ const mockSentences = [
 ];
 
 const mockLogs: LogEntry[] = [
-    { id: "1", timestamp: new Date().toLocaleTimeString(), message: "System initialized. Backend ready.", level: "info" },
-    { id: "2", timestamp: new Date().toLocaleTimeString(), message: "Connected to GPU (Mock).", level: "success" },
+    { id: "1", timestampLabel: new Date().toLocaleTimeString(), message: "System initialized. Backend ready.", level: "info" },
+    { id: "2", timestampLabel: new Date().toLocaleTimeString(), message: "Connected to GPU (Mock).", level: "success" },
 ];
 
 export function MissionControl() {
@@ -97,7 +97,7 @@ export function MissionControl() {
                     };
                     return [...prev, {
                         id: Math.random().toString(),
-                        timestamp: new Date().toLocaleTimeString(),
+                        timestampLabel: new Date().toLocaleTimeString(),
                         message: msgs[level],
                         level
                     }];
@@ -112,14 +112,14 @@ export function MissionControl() {
     const handleStart = () => {
         setStatus("Running");
         setLogs(prev => [...prev, {
-            id: "start", timestamp: new Date().toLocaleTimeString(), message: "Session Started. Beginning stream.", level: "success"
+            id: "start", timestampLabel: new Date().toLocaleTimeString(), message: "Session Started. Beginning stream.", level: "success"
         }]);
     };
 
     const handleStop = () => {
         setStatus("Idle");
         setLogs(prev => [...prev, {
-            id: "stop", timestamp: new Date().toLocaleTimeString(), message: "Session Stopped by user.", level: "info"
+            id: "stop", timestampLabel: new Date().toLocaleTimeString(), message: "Session Stopped by user.", level: "info"
         }]);
     };
 

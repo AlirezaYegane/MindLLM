@@ -19,15 +19,15 @@ export function Quickstart({ status, onStart, onStop }: QuickstartProps) {
                 <div className="flex flex-col gap-3 flex-1">
                     <label className="text-sm font-medium text-mq-info">Subject &amp; ROI</label>
                     <div className="flex gap-2">
-                        <select className="w-2/3 border border-gray-300 rounded-lg p-2.5 text-sm bg-gray-50 text-mq-charcoal focus:ring-mq-red focus:border-mq-red outline-none">
+                        <select className="w-1/2 border border-gray-300 rounded-lg p-2.5 text-sm bg-gray-50 text-mq-charcoal focus:ring-mq-red focus:border-mq-red outline-none text-ellipsis">
                             <option>Subject 01</option>
                             <option>Subject 02</option>
                             <option>Subject 03</option>
                         </select>
-                        <select className="w-1/3 border border-gray-300 rounded-lg p-2.5 text-sm bg-gray-50 text-mq-charcoal focus:ring-mq-red focus:border-mq-red outline-none">
-                            <option>Whole Brain</option>
-                            <option>V1/V2</option>
-                            <option>DMN</option>
+                        <select className="w-1/2 border border-gray-300 rounded-lg p-2.5 text-sm bg-gray-50 text-mq-charcoal focus:ring-mq-red focus:border-mq-red outline-none text-ellipsis">
+                            <option title="Whole Brain">Whole Brain</option>
+                            <option title="V1/V2">V1/V2</option>
+                            <option title="DMN">DMN</option>
                         </select>
                     </div>
 
@@ -107,9 +107,21 @@ export function Quickstart({ status, onStart, onStop }: QuickstartProps) {
             {/* Card 3: Controls */}
             <div className="bg-white rounded-[16px] shadow-subtle p-6 border border-mq-sand-2 flex flex-col gap-4 justify-between">
                 <h2 className="text-lg font-semibold text-mq-charcoal tracking-tight">3. Controls</h2>
-                <p className="text-sm text-mq-info">
-                    Ready to begin real-time mental decoding. Ensure subject is properly connected before streaming.
-                </p>
+                <div className="flex flex-col gap-2">
+                    <p className="text-sm text-mq-info">
+                        Ready to begin real-time mental decoding. Ensure subject is properly connected before streaming.
+                    </p>
+                    <div className="flex flex-col gap-1 mt-2 text-xs font-mono text-gray-500 bg-gray-50 p-3 rounded-lg border border-gray-100">
+                        <div className="flex justify-between">
+                            <span>Mode:</span>
+                            <span className="text-mq-charcoal font-semibold truncate ml-2">Static Betas / Timeseries</span>
+                        </div>
+                        <div className="flex justify-between">
+                            <span>Task:</span>
+                            <span className="text-mq-charcoal font-semibold truncate ml-2">Brain Captioning (COCO)</span>
+                        </div>
+                    </div>
+                </div>
 
                 <div className="flex flex-col gap-3 mt-auto">
                     {status === "Idle" ? (
