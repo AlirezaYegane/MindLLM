@@ -32,6 +32,7 @@ export default function MQHeader() {
 
                 {/* Navigation center/right */}
                 <nav className="hidden md:flex items-center gap-8 font-semibold text-[14px] tracking-widest uppercase">
+                    <Link href="/runs" className="text-mq-red font-bold hover:opacity-80 transition-opacity">Runs</Link>
                     <Link href="#" className="hover:text-mq-red transition-colors">Study</Link>
                     <Link href="#" className="hover:text-mq-red transition-colors">Research</Link>
                     <Link href="#" className="hover:text-mq-red transition-colors">Partner</Link>
