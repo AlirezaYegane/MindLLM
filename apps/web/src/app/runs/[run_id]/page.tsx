@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, useRef, use } from "react";
-import { getRun, getMetrics, getSamples, getStreamUrl, startEval, getJobStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem } from "@/lib/api";
+import { useEffect, useState, useRef } from "react";
+import { getRun, getMetrics, getSamples, getStreamUrl, startEval, getJobStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem, RunSummary } from "@/lib/api";
 import MQHeader from "@/components/MQHeader";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Terminal, Activity, FileText, PlayCircle, X } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line } from "recharts";
+import { ArrowLeft, RefreshCw, Terminal, Activity, FileText, PlayCircle, X, SplitSquareHorizontal } from "lucide-react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from "recharts";
 
 import { useParams } from "next/navigation";
 
@@ -37,6 +37,39 @@ export default function RunDetailPage() {
     const [jobLogs, setJobLogs] = useState<{ ts: string, level: string, message: string }[]>([]);
     const [jobProgress, setJobProgress] = useState<{ stage: string, current: number, total: number } | null>(null);
     const jobLogsEndRef = useRef<HTMLDivElement>(null);
+
+    // Compare State
+    const [showCompareModal, setShowCompareModal] = useState(false);
+    const [allRuns, setAllRuns] = useState<RunSummary[]>([]);
+    const [compareTargetId, setCompareTargetId] = useState<string>("");
+    const [compareMetrics, setCompareMetrics] = useState<MetricsResponse | null>(null);
+    const [compareSamples, setCompareSamples] = useState<SamplesResponse | null>(null);
+    const [compareLoading, setCompareLoading] = useState(false);
+
+    useEffect(() => {
+        import("@/lib/api").then((api) => {
+            api.getRuns().then(res => {
+                setAllRuns(res.runs.filter((r) => r.run_id !== run_id));
+            }).catch(console.error);
+        });
+    }, [run_id]);
+
+    useEffect(() => {
+        if (!compareTargetId) {
+            setCompareMetrics(null);
+            setCompareSamples(null);
+            return;
+        }
+        setCompareLoading(true);
+        Promise.all([
+            getMetrics(compareTargetId).catch(() => null),
+            getSamples(compareTargetId, 1, 20).catch(() => null)
+        ]).then(([m, s]) => {
+            setCompareMetrics(m);
+            setCompareSamples(s);
+            setCompareLoading(false);
+        });
+    }, [compareTargetId]);
 
     useEffect(() => {
         if (!run_id) return;
@@ -197,13 +230,23 @@ export default function RunDetailPage() {
                         <Link href="/runs" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-mq-red transition-colors">
                             <ArrowLeft className="w-4 h-4 mr-1" /> Back to Registry
                         </Link>
-                        {run.run.kind !== 'eval' && run.run.status === 'done' && (
-                            <button
-                                onClick={() => setShowEvalModal(true)}
-                                className="inline-flex items-center gap-2 px-4 py-2 bg-mq-red hover:bg-[#8A1525] text-white text-sm font-medium rounded-md shadow-sm transition-colors"
-                            >
-                                <PlayCircle className="w-4 h-4" /> Run Evaluation
-                            </button>
+                        {run.run.status === 'done' && (
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={() => setShowCompareModal(true)}
+                                    className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium rounded-md shadow-sm transition-colors"
+                                >
+                                    <SplitSquareHorizontal className="w-4 h-4" /> Compare
+                                </button>
+                                {run.run.kind !== 'eval' && (
+                                    <button
+                                        onClick={() => setShowEvalModal(true)}
+                                        className="inline-flex items-center gap-2 px-4 py-2 bg-mq-red hover:bg-[#8A1525] text-white text-sm font-medium rounded-md shadow-sm transition-colors"
+                                    >
+                                        <PlayCircle className="w-4 h-4" /> Run Evaluation
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </div>
                     <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -552,6 +595,131 @@ export default function RunDetailPage() {
                     </div>
                 )}
 
+                {/* Compare Modal */}
+                {showCompareModal && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+                        <div className="bg-gray-50 rounded-xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden border border-gray-200">
+                            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-white z-10 shadow-sm">
+                                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                                    <SplitSquareHorizontal className="w-5 h-5 text-mq-red" />
+                                    Compare Runs
+                                </h2>
+                                <button onClick={() => setShowCompareModal(false)} className="text-gray-400 hover:text-gray-600 transition-colors">
+                                    <X className="w-6 h-6" />
+                                </button>
+                            </div>
+
+                            <div className="p-6 overflow-y-auto flex-1 flex flex-col gap-6">
+                                {/* Header Controls */}
+                                <div className="grid grid-cols-2 gap-8 bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                                    <div>
+                                        <h3 className="text-xs uppercase tracking-wider text-gray-400 font-bold mb-2">Base Run (A)</h3>
+                                        <div className="text-lg font-mono font-bold text-mq-charcoal">{run_id}</div>
+                                        <div className="text-sm text-gray-500 capitalize">{run.run.task || 'Unknown'} - {run.run.dataset}</div>
+                                    </div>
+                                    <div>
+                                        <h3 className="text-xs uppercase tracking-wider text-gray-400 font-bold mb-2">Target Run (B)</h3>
+                                        <select
+                                            value={compareTargetId}
+                                            onChange={e => setCompareTargetId(e.target.value)}
+                                            className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border font-mono"
+                                        >
+                                            <option value="">-- Select run to compare --</option>
+                                            {allRuns.map((r) => (
+                                                <option key={r.run_id} value={r.run_id}>
+                                                    {r.run_id.substring(0, 8)}... ({r.task || 'N/A'}, {r.kind || 'N/A'})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                {compareTargetId && compareLoading && (
+                                    <div className="flex py-12 items-center justify-center text-gray-400">
+                                        <RefreshCw className="w-8 h-8 animate-spin" />
+                                    </div>
+                                )}
+
+                                {compareTargetId && !compareLoading && compareMetrics && (
+                                    <div className="space-y-6">
+                                        {/* Metrics Comparison */}
+                                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                                            <h3 className="text-lg font-bold text-mq-charcoal mb-4">Quantitative Metrics</h3>
+                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                                {Object.keys(metrics?.final || {}).map(metricKey => {
+                                                    const valA = metrics?.final?.[metricKey];
+                                                    const valB = compareMetrics.final?.[metricKey];
+                                                    if (valA === undefined || valA === null) return null;
+
+                                                    const numA = Number(valA);
+                                                    const numB = Number(valB || 0);
+                                                    const delta = numB - numA;
+                                                    const deltaColor = delta > 0 ? "text-green-600" : delta < 0 ? "text-red-500" : "text-gray-400";
+                                                    const deltaSign = delta > 0 ? "+" : "";
+
+                                                    return (
+                                                        <div key={metricKey} className="bg-gray-50 p-4 rounded-lg border border-gray-100 flex flex-col items-center text-center">
+                                                            <div className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-3 w-full border-b border-gray-200 pb-2">{metricKey.replace(/_/g, ' ')}</div>
+                                                            <div className="flex w-full justify-between px-2 mb-2">
+                                                                <div className="flex flex-col items-center">
+                                                                    <span className="text-[10px] text-gray-400 uppercase font-bold">Run A</span>
+                                                                    <span className="font-mono font-medium">{numA.toFixed(3)}</span>
+                                                                </div>
+                                                                <div className="flex flex-col items-center">
+                                                                    <span className="text-[10px] text-gray-400 uppercase font-bold">Run B</span>
+                                                                    <span className="font-mono font-bold text-mq-charcoal">{numB.toFixed(3)}</span>
+                                                                </div>
+                                                            </div>
+                                                            <div className={`text-xs font-mono font-bold px-2 py-0.5 rounded-full ${delta > 0 ? 'bg-green-100' : delta < 0 ? 'bg-red-50' : 'bg-gray-100'} ${deltaColor}`}>
+                                                                {delta === 0 ? "No change" : `${deltaSign}${(delta).toFixed(3)}`}
+                                                            </div>
+                                                        </div>
+                                                    )
+                                                })}
+                                            </div>
+                                            {(!metrics?.final || Object.keys(metrics.final).length === 0) && (
+                                                <div className="text-center text-gray-400 py-4 border-2 border-dashed border-gray-100 rounded">Base Run has no metrics mapped.</div>
+                                            )}
+                                        </div>
+
+                                        {/* Qualitative Comparison */}
+                                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                                            <h3 className="text-lg font-bold text-mq-charcoal mb-4">Qualitative Outputs (First 20)</h3>
+                                            <div className="space-y-4">
+                                                {samples?.items && samples.items.length > 0 ? samples.items.slice(0, 20).map((sampleA, idx) => {
+                                                    const sampleB = compareSamples?.items?.find(s => s.stimulus_id === sampleA.stimulus_id) || compareSamples?.items?.[idx];
+
+                                                    return (
+                                                        <div key={idx} className="bg-gray-50 border border-gray-200 rounded-lg p-4 font-serif">
+                                                            <div className="flex justify-between border-b border-gray-200 pb-2 mb-3">
+                                                                <span className="text-xs font-mono font-bold text-gray-400 bg-white px-2 py-1 rounded shadow-sm border border-gray-100">STIM: {sampleA.stimulus_id || idx}</span>
+                                                                {sampleA.reference && (
+                                                                    <span className="text-sm text-gray-600"><span className="font-sans font-bold text-xs uppercase tracking-wide mr-1 text-gray-800">Ground Truth:</span> {sampleA.reference}</span>
+                                                                )}
+                                                            </div>
+                                                            <div className="grid grid-cols-2 gap-6">
+                                                                <div className="border-r border-gray-200 pr-6">
+                                                                    <div className="text-[10px] font-sans font-bold text-gray-400 uppercase mb-2">Run A Output</div>
+                                                                    <div className="text-base text-gray-800 leading-relaxed">&quot;{sampleA.prediction}&quot;</div>
+                                                                </div>
+                                                                <div>
+                                                                    <div className="text-[10px] font-sans font-bold text-mq-red uppercase mb-2">Run B Output</div>
+                                                                    <div className="text-base font-medium text-mq-charcoal leading-relaxed">{sampleB ? `"${sampleB.prediction}"` : <span className="text-red-300 italic">Not found in Run B</span>}</div>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )
+                                                }) : (
+                                                    <div className="text-center text-gray-400 py-8 border-2 border-dashed border-gray-100 rounded">No samples exported for Base Run.</div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
             </main>
         </div>
     );
