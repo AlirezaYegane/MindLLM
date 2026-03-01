@@ -23,6 +23,7 @@ class RunSummary(BaseModel):
     mode: Optional[str]  # "fmri_static" | "fmri_timeseries"
     checkpoint: Optional[str]
     status: str
+    kind: Optional[str] = None
 
 class RunDetailArtifacts(BaseModel):
     metrics: Optional[str]
@@ -52,6 +53,7 @@ class SampleItem(BaseModel):
     prediction: str
     reference: Optional[str]
     confidence: Optional[float]
+    explainability: Optional[Dict[str, Any]] = None
 
 class SamplesResponse(BaseModel):
     page: int
@@ -107,9 +109,16 @@ def identify_runs() -> Dict[str, RunDetail]:
                     data = json.load(f)
                 
                 cfg = data.get("session_config", {})
+                replay = data.get("replay", {})
                 ts_float = data.get("timestamps", {}).get("created", os.path.getmtime(fpath))
                 
-                mode = "fmri_static" if cfg.get("encode_mode") == "static" else ("fmri_timeseries" if cfg.get("encode_mode") == "timeseries" else "fmri_static")
+                mode_raw = cfg.get("encode_mode")
+                mode = "fmri_static"
+                if mode_raw == "static": mode = "fmri_static"
+                elif mode_raw == "timeseries": mode = "fmri_timeseries"
+                
+                dataset = cfg.get("dataset") or replay.get("preset")
+                checkpoint = cfg.get("checkpoint_tag") or cfg.get("checkpoint_path") or cfg.get("checkpoint") or data.get("checkpoint")
                 
                 # Setup RunDetail
                 rd = RunDetail(
@@ -117,11 +126,12 @@ def identify_runs() -> Dict[str, RunDetail]:
                         run_id=data.get("run_id", run_id),
                         created_at=format_time(ts_float),
                         task=cfg.get("task"),
-                        dataset=cfg.get("dataset"),
+                        dataset=dataset,
                         subject=cfg.get("subject"),
                         mode=mode,
-                        checkpoint=data.get("checkpoint") or cfg.get("checkpoint"),
-                        status="done"
+                        checkpoint=checkpoint,
+                        status="done",
+                        kind="session"
                     ),
                     config=cfg,
                     artifacts=RunDetailArtifacts(
@@ -265,7 +275,28 @@ def get_metrics(run_id: str):
         if rd.artifacts.metrics.endswith(".json"):
             with open(rd.artifacts.metrics, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if "session_config" in data:
+            
+            if rd.run.kind == "session":
+                ls = data.get("latency_summary", {})
+                oh = data.get("outputs_history", [])
+                
+                if ls and "mean" in ls:
+                    ret.final["latency_ms_mean"] = ls.get("mean")
+                    ret.final["latency_ms_p50"] = ls.get("p50")
+                    ret.final["latency_ms_p95"] = ls.get("p95")
+                elif len(oh) > 0:
+                    lats = [x.get("latency_ms", 0) for x in oh]
+                    ret.final["latency_ms_mean"] = sum(lats) / len(lats)
+                    lats.sort()
+                    ret.final["latency_ms_p50"] = lats[len(lats)//2]
+                    ret.final["latency_ms_p95"] = lats[int(len(lats)*0.95)]
+                
+                if len(oh) > 0:
+                    confs = [x.get("confidence") for x in oh if x.get("confidence") is not None]
+                    if confs:
+                        ret.final["confidence_mean"] = sum(confs) / len(confs)
+                        
+            elif "session_config" in data:
                 # Top k metrics
                 if "metrics" in data:
                     ret.final = data["metrics"]
@@ -290,8 +321,27 @@ def get_samples(run_id: str, page: int = 1, page_size: int = 20):
                 with open(rd.artifacts.samples, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 
-                # Check UI exports where we generate samples
-                if "outputs" in data:
+                if rd.run.kind == "session":
+                    cfg = data.get("session_config", {})
+                    replay = data.get("replay", {})
+                    outputs_history = data.get("outputs_history", [])
+                    
+                    stimulus_id = replay.get("sample_id")
+                    instruction = cfg.get("prompt") or cfg.get("instruction") or "—"
+                    
+                    for item in outputs_history:
+                        exp = None
+                        if "regions_topk" in item:
+                            exp = {"regions_topk": item["regions_topk"]}
+                        items.append(SampleItem(
+                            stimulus_id=stimulus_id,
+                            instruction=instruction,
+                            prediction=item.get("text", ""),
+                            reference=None,
+                            confidence=item.get("confidence"),
+                            explainability=exp
+                        ))
+                elif "outputs" in data:
                     for i, out in enumerate(data["outputs"]):
                         items.append(SampleItem(
                             stimulus_id=out.get("sample_id", f"stim_{i}"),
