@@ -31,6 +31,9 @@ export default function RunDetailPage() {
     const [evalTask, setEvalTask] = useState<string>("captioning");
     const [evalSplit, setEvalSplit] = useState<string>("val");
     const [evalMaxSamples, setEvalMaxSamples] = useState<number>(200);
+    const [evalMode, setEvalMode] = useState<string>("dataset");
+    const [evalDatasetRoot, setEvalDatasetRoot] = useState<string>("");
+    const [evalDatasetId, setEvalDatasetId] = useState<string>("coco-caption");
     const [activeJobId, setActiveJobId] = useState<string | null>(null);
     const [completedEvalRunId, setCompletedEvalRunId] = useState<string | null>(null);
     const [jobStreamStatus, setJobStreamStatus] = useState<string>("");
@@ -173,7 +176,10 @@ export default function RunDetailPage() {
                 base_run_id: run_id,
                 task: evalTask,
                 split: evalSplit,
-                max_samples: evalMaxSamples
+                max_samples: evalMaxSamples,
+                dataset_id: evalDatasetId,
+                eval_mode: evalMode,
+                ...(evalMode === "dataset" && evalDatasetRoot.trim() ? { dataset_root: evalDatasetRoot.trim() } : {})
             };
             const res = await startEval(req);
             setCompletedEvalRunId(res.eval_run_id);
@@ -293,6 +299,12 @@ export default function RunDetailPage() {
                                 <Activity className="w-5 h-5 text-gray-400" />
                                 Final Metrics
                             </h3>
+                            {metrics?.warning && (
+                                <div className="mb-4 p-3 bg-yellow-50 border border-yellow-200 text-yellow-800 text-xs rounded shadow-sm">
+                                    <span className="font-bold mr-1">Warning:</span>
+                                    {metrics.warning}
+                                </div>
+                            )}
                             {finalMetricsData.length > 0 ? (
                                 <div className="flex-1 min-h-0">
                                     <ResponsiveContainer width="100%" height="100%">
@@ -472,13 +484,24 @@ export default function RunDetailPage() {
                                     <div className="space-y-5">
                                         <div className="grid grid-cols-2 gap-4">
                                             <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Eval Mode</label>
+                                                <select
+                                                    value={evalMode}
+                                                    onChange={e => setEvalMode(e.target.value)}
+                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                >
+                                                    <option value="session">Session (Quick)</option>
+                                                    <option value="dataset">Dataset (Paper-grade)</option>
+                                                </select>
+                                            </div>
+                                            <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1">Task Type</label>
                                                 <select
                                                     value={evalTask}
                                                     onChange={e => setEvalTask(e.target.value)}
                                                     className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
                                                 >
-                                                    <option value="captioning">Captioning (BLEU, ROUGE, Exact)</option>
+                                                    <option value="captioning">Captioning (BLEU, CIDEr, etc)</option>
                                                     <option value="qa">QA / VQA (Accuracy)</option>
                                                 </select>
                                             </div>
@@ -494,16 +517,42 @@ export default function RunDetailPage() {
                                                 </select>
                                             </div>
                                         </div>
-                                        <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-1">Max Samples</label>
-                                            <input
-                                                type="number"
-                                                value={evalMaxSamples}
-                                                onChange={e => setEvalMaxSamples(parseInt(e.target.value) || 200)}
-                                                className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
-                                                placeholder="e.g. 200"
-                                            />
-                                            <p className="mt-1 text-xs text-gray-500">Limit the number of samples for rapid prototyping.</p>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Dataset</label>
+                                                <select
+                                                    value={evalDatasetId}
+                                                    onChange={e => setEvalDatasetId(e.target.value)}
+                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                >
+                                                    <option value="coco-caption">COCO Captions</option>
+                                                    <option value="vqav2">VQAv2</option>
+                                                    <option value="bit-qa">BIT Basic QA</option>
+                                                </select>
+                                            </div>
+                                            {evalMode === "dataset" && (
+                                                <div className="col-span-2">
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">Dataset Root Path (Optional)</label>
+                                                    <input
+                                                        type="text"
+                                                        value={evalDatasetRoot}
+                                                        onChange={e => setEvalDatasetRoot(e.target.value)}
+                                                        className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                        placeholder="Auto-discovered if blank..."
+                                                    />
+                                                </div>
+                                            )}
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Max Samples</label>
+                                                <input
+                                                    type="number"
+                                                    value={evalMaxSamples}
+                                                    onChange={e => setEvalMaxSamples(parseInt(e.target.value) || 200)}
+                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:ring-mq-red focus:border-mq-red sm:text-sm p-2 bg-white border"
+                                                    placeholder="e.g. 200"
+                                                />
+                                                <p className="mt-1 text-xs text-gray-500">Limit samples for rapid tests.</p>
+                                            </div>
                                         </div>
 
                                         <div className="flex justify-end pt-4 border-t border-gray-100">

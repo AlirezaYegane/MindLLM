@@ -48,6 +48,8 @@ class RunDetail(BaseModel):
 class MetricsResponse(BaseModel):
     final: Dict[str, Optional[float]]
     curves: Dict[str, List[Dict[str, float]]]
+    error: Optional[str] = None
+    warning: Optional[str] = None
 
 class SampleItem(BaseModel):
     stimulus_id: Optional[str]
@@ -81,6 +83,7 @@ class EvalStartRequest(BaseModel):
     max_samples: Optional[int] = 200
     dataset_id: str # "coco-caption" | "vqav2" | "bit-qa"
     dataset_root: Optional[str] = None
+    eval_mode: str = "session"
     eval_run_id: Optional[str] = None
 
 # ------------------------------------------------------------------------
@@ -346,6 +349,10 @@ def get_metrics(run_id: str):
             elif "latency" in data or "compression" in data:
                  if "compression" in data and "baseline" in data["compression"]:
                      ret.final = {"cider": data["compression"]["baseline"].get("cider"), "bleu4": data["compression"]["baseline"].get("bleu4")}
+            if "error" in data:
+                ret.error = data["error"]
+            if "warning" in data:
+                ret.warning = data["warning"]
     except Exception:
         pass
     
@@ -549,7 +556,8 @@ async def start_eval(req: EvalStartRequest):
         dataset_id=req.dataset_id,
         dataset_root=req.dataset_root,
         eval_run_id=eval_run_id,
-        repo_root=PROJECT_ROOT
+        repo_root=PROJECT_ROOT,
+        eval_mode=req.eval_mode
     )
     
     JOBS[job_id] = runner

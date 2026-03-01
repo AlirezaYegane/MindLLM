@@ -34,9 +34,12 @@ export type RunDetail = {
 export type MetricsResponse = {
     final: Record<string, number | null>;
     curves: {
-        train_loss: { step: number; value: number }[];
-        val_loss: { step: number; value: number }[];
+        train_loss?: { step: number; value: number }[];
+        val_loss?: { step: number; value: number }[];
+        eval_progress?: { step: number; value: number }[];
     };
+    error?: string;
+    warning?: string;
 };
 
 export type SampleItem = {
@@ -92,6 +95,9 @@ export type EvalStartRequest = {
     task: string;
     split: string;
     max_samples?: number;
+    dataset_id?: string;
+    dataset_root?: string;
+    eval_mode?: string;
     eval_run_id?: string;
 };
 
