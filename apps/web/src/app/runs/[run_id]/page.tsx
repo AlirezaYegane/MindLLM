@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, use } from "react";
 import { getRun, getMetrics, getSamples, getStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem } from "@/lib/api";
 import MQHeader from "@/components/MQHeader";
 import Link from "next/link";
 import { ArrowLeft, RefreshCw, Terminal, Activity, FileText } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 
-export default function RunDetailPage({ params }: { params: { run_id: string } }) {
-    const { run_id } = params;
+export default function RunDetailPage({ params }: { params: Promise<{ run_id: string }> }) {
+    const { run_id } = use(params);
     const [run, setRun] = useState<RunDetail | null>(null);
     const [metrics, setMetrics] = useState<MetricsResponse | null>(null);
     const [samples, setSamples] = useState<SamplesResponse | null>(null);
