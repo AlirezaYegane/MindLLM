@@ -7,12 +7,19 @@ import Link from "next/link";
 import { ArrowLeft, RefreshCw, Terminal, Activity, FileText } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line } from "recharts";
 
-export default function RunDetailPage({ params }: { params: Promise<{ run_id: string }> }) {
-    const { run_id } = use(params);
+import { useParams } from "next/navigation";
+
+export default function RunDetailPage() {
+    const params = useParams();
+    const run_id = String(params?.run_id ?? "");
+
+    console.log("RunDetailPage initializing for run_id:", run_id);
     const [run, setRun] = useState<RunDetail | null>(null);
     const [metrics, setMetrics] = useState<MetricsResponse | null>(null);
     const [samples, setSamples] = useState<SamplesResponse | null>(null);
     const [selectedSample, setSelectedSample] = useState<SampleItem | null>(null);
+
+    const [error, setError] = useState<string | null>(null);
 
     const [logs, setLogs] = useState<{ ts: string, level: string, message: string }[]>([]);
     const [progress, setProgress] = useState<{ stage: string, current: number, total: number } | null>(null);
@@ -20,15 +27,30 @@ export default function RunDetailPage({ params }: { params: Promise<{ run_id: st
     const logsEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
+        if (!run_id) return;
+
+        setError(null);
+
         // Fetch initial data
         Promise.all([
-            getRun(run_id).catch(() => null),
-            getMetrics(run_id).catch(() => null),
-            getSamples(run_id).catch(() => null)
+            getRun(run_id).catch(err => {
+                console.error(`Failed to fetch run detail for ${run_id}:`, err);
+                throw new Error("Failed to load run details. Check API / CORS / base URL.");
+            }),
+            getMetrics(run_id).catch(err => {
+                console.error(`Failed to fetch metrics for ${run_id}:`, err);
+                return null;
+            }),
+            getSamples(run_id).catch(err => {
+                console.error(`Failed to fetch samples for ${run_id}:`, err);
+                return null;
+            })
         ]).then(([r, m, s]) => {
             setRun(r);
             setMetrics(m);
             setSamples(s);
+        }).catch(err => {
+            setError(err.message || "Failed to load run. Check API / CORS / base URL.");
         });
 
         // Setup SSE EventSource
@@ -59,6 +81,24 @@ export default function RunDetailPage({ params }: { params: Promise<{ run_id: st
 
         return () => es.close();
     }, [run_id]);
+
+    if (error || !run_id) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
+                <MQHeader />
+                <main className="flex-1 flex items-center justify-center p-6">
+                    <div className="bg-white p-8 rounded-xl shadow-sm border border-red-100 max-w-md w-full text-center">
+                        <Activity className="w-12 h-12 text-mq-red mx-auto mb-4 opacity-50" />
+                        <h2 className="text-xl font-bold text-gray-800 mb-2">Error Loading Run</h2>
+                        <p className="text-red-600 text-sm bg-red-50 p-3 rounded">{error || "Invalid Run ID"}</p>
+                        <Link href="/runs" className="mt-6 inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-mq-charcoal hover:bg-gray-800 transition-colors">
+                            Return to Registry
+                        </Link>
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     if (!run) {
         return (
