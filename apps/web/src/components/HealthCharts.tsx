@@ -4,7 +4,7 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from "rec
 interface HealthDataPoint {
     time: string;
     latency: number;
-    buffer: number;
+    tokensPerSec: number;
     confidence: number;
 }
 
@@ -44,7 +44,7 @@ export function HealthCharts({ data }: HealthChartsProps) {
             <div className="bg-white rounded-[16px] shadow-subtle border border-mq-sand-2 flex flex-col flex-1 min-h-0">
                 <div className="px-4 py-2 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
                     <div className="flex flex-col">
-                        <span className="text-xs font-semibold text-mq-charcoal flex items-center gap-1.5"><DatabaseIcon className="w-3.5 h-3.5 text-mq-info" />BUFFER FILL (%)</span>
+                        <span className="text-xs font-semibold text-mq-charcoal flex items-center gap-1.5"><DatabaseIcon className="w-3.5 h-3.5 text-mq-info" />TOKENS / SEC</span>
                     </div>
                 </div>
                 <div className="flex-1 w-full pl-0 pt-2 pb-2 pr-4 h-[100px]">
@@ -57,9 +57,9 @@ export function HealthCharts({ data }: HealthChartsProps) {
                                 </linearGradient>
                             </defs>
                             <XAxis dataKey="time" hide />
-                            <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#888' }} axisLine={false} tickLine={false} />
+                            <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10, fill: '#888' }} axisLine={false} tickLine={false} />
                             <Tooltip labelStyle={{ color: '#000' }} contentStyle={{ borderRadius: '8px', fontSize: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
-                            <Area type="step" dataKey="buffer" stroke="#415364" strokeWidth={2} fillOpacity={1} fill="url(#colorBuffer)" isAnimationActive={false} />
+                            <Area type="step" dataKey="tokensPerSec" stroke="#415364" strokeWidth={2} fillOpacity={1} fill="url(#colorBuffer)" isAnimationActive={false} />
                         </AreaChart>
                     </ResponsiveContainer>
                 </div>

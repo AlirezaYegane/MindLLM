@@ -3,9 +3,11 @@ import { History, FileText } from "lucide-react";
 interface LiveOutputProps {
     outputBuffer: string;
     history: string[];
+    instruction: string;
+    referenceGT: string;
 }
 
-export function LiveOutput({ outputBuffer, history }: LiveOutputProps) {
+export function LiveOutput({ outputBuffer, history, instruction, referenceGT }: LiveOutputProps) {
     return (
         <div className="flex flex-col gap-6 h-full">
             {/* Main console panel */}
@@ -15,16 +17,29 @@ export function LiveOutput({ outputBuffer, history }: LiveOutputProps) {
                     <h3 className="font-semibold text-sm text-mq-charcoal tracking-wide">STREAMING DECODE</h3>
                 </div>
 
+                <div className="p-4 bg-white border-b border-gray-100 flex flex-col gap-2">
+                    <div className="flex flex-col">
+                        <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Instruction / Question</span>
+                        <span className="text-sm text-mq-charcoal font-medium">{instruction || "(No instruction provided)"}</span>
+                    </div>
+                </div>
+
                 <div className="p-5 flex-1 overflow-y-auto bg-[#faf9f7] font-serif text-lg md:text-xl text-mq-charcoal leading-relaxed whitespace-pre-wrap">
                     {outputBuffer || <span className="text-gray-400 italic">Waiting for signal...</span>}
                     {outputBuffer && <span className="inline-block w-2 h-5 bg-mq-red animate-pulse align-middle ml-1 -mt-1" />}
                 </div>
 
+                <div className="p-4 bg-gray-50 border-t border-gray-100 flex flex-col gap-1">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Reference (GT)</span>
+                    <span className="text-sm font-serif text-mq-info italic">&quot;{referenceGT}&quot;</span>
+                </div>
+
                 {/* Provenance Strip */}
-                <div className="bg-gray-50 text-[11px] text-mq-info px-4 py-2 border-t border-gray-100 flex justify-between tracking-wide font-mono">
+                <div className="bg-gray-100 text-[10px] text-mq-info px-4 py-2 flex justify-between tracking-wide font-mono">
                     <span>RUN_ID: mllm_live_0492</span>
-                    <span>DATASET: eeg_rest_sz</span>
-                    <span>SEED: 42</span>
+                    <span>TASK: captioning</span>
+                    <span>SUBJECT: sub_01</span>
+                    <span>MODE: fMRI_static</span>
                 </div>
             </div>
 

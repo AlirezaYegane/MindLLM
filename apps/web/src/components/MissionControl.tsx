@@ -13,7 +13,7 @@ type SessionStatus = "Idle" | "Running";
 interface HealthDataPoint {
     time: string;
     latency: number;
-    buffer: number;
+    tokensPerSec: number;
     confidence: number;
 }
 
@@ -42,7 +42,7 @@ export function MissionControl() {
     const [status, setStatus] = useState<SessionStatus>("Idle");
 
     // Streaming State
-    const [healthData, setHealthData] = useState<HealthDataPoint[]>([{ time: "0s", latency: 50, buffer: 0, confidence: 0 }]);
+    const [healthData, setHealthData] = useState<HealthDataPoint[]>([{ time: "0s", latency: 50, tokensPerSec: 0, confidence: 0 }]);
     const [logs, setLogs] = useState<LogEntry[]>(mockLogs);
     const [outputBuffer, setOutputBuffer] = useState<string>("");
     const [history, setHistory] = useState<string[]>([]);
@@ -64,7 +64,7 @@ export function MissionControl() {
                 newData.push({
                     time: `${timeTick}s`,
                     latency: Math.max(10, Math.min(200, (prev[prev.length - 1]?.latency || 50) + (Math.random() * 40 - 20))),
-                    buffer: Math.max(0, Math.min(100, (prev[prev.length - 1]?.buffer || 0) + (Math.random() * 10 - 2))),
+                    tokensPerSec: Math.max(0, Math.min(40, (prev[prev.length - 1]?.tokensPerSec || 15) + (Math.random() * 8 - 4))),
                     confidence: Math.random() * 0.4 + 0.5 // 0.5 - 0.9 range
                 });
 
@@ -91,9 +91,9 @@ export function MissionControl() {
                     const levels: ("info" | "success" | "alert")[] = ["info", "info", "info", "success", "alert"];
                     const level = levels[Math.floor(Math.random() * levels.length)];
                     const msgs = {
-                        info: "Processing chunk seq_" + Math.floor(Math.random() * 1000),
-                        success: "Buffer flushed to database successfully.",
-                        alert: "Latency spike detected temporarily."
+                        info: Math.random() > 0.5 ? "Encoding fMRI TR window..." : "Generating tokens...",
+                        success: "Projecting to LLM space...",
+                        alert: "Loading betas..."
                     };
                     return [...prev, {
                         id: Math.random().toString(),
@@ -131,14 +131,42 @@ export function MissionControl() {
 
             {/* Main 3-Column Grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 h-[600px]">
-                {/* LEFT: Session Setup (Placeholder as per requirements, Quickstart handles most of this now, but kept for layout if needed, though requirements say "Basic settings shown") */}
+                {/* LEFT: Model Pipeline */}
                 <div className="bg-white rounded-[16px] shadow-subtle p-6 border border-mq-sand-2 flex flex-col h-full">
                     <h2 className="text-xl font-semibold mb-4 text-mq-charcoal border-b border-mq-sand-2 pb-3">
-                        Session Settings
+                        Model Pipeline
                     </h2>
                     <div className="flex-1 flex flex-col gap-4 text-sm text-mq-info">
-                        <p>Quickstart handles primary configuration.</p>
-                        <p>In a full implementation, this panel contains detailed dataset mappings, API keys, and model architectural overrides.</p>
+                        <div className="flex flex-col gap-2">
+                            {/* Diagram */}
+                            <div className="flex items-center justify-between text-[10px] md:text-sm font-bold font-mono tracking-tight bg-gray-50 p-3 rounded-lg border border-gray-200">
+                                <span className="text-mq-info">fMRI</span>
+                                <span className="text-gray-400">→</span>
+                                <span className="text-mq-red">Proj</span>
+                                <span className="text-gray-400">→</span>
+                                <span className="text-mq-info">LLM</span>
+                                <span className="text-gray-400">→</span>
+                                <span className="text-mq-success">Text</span>
+                            </div>
+                        </div>
+                        <div className="flex flex-col gap-2 mt-4 text-xs font-mono">
+                            <div className="flex justify-between border-b border-gray-100 pb-1">
+                                <span className="text-gray-500">checkpoint</span>
+                                <span className="text-mq-charcoal font-semibold">gpt2-mindllm-v1</span>
+                            </div>
+                            <div className="flex justify-between border-b border-gray-100 pb-1">
+                                <span className="text-gray-500">dataset</span>
+                                <span className="text-mq-charcoal font-semibold">cb_coco_fmri</span>
+                            </div>
+                            <div className="flex justify-between border-b border-gray-100 pb-1">
+                                <span className="text-gray-500">seed</span>
+                                <span className="text-mq-charcoal font-semibold">42</span>
+                            </div>
+                            <div className="flex justify-between border-b border-gray-100 pb-1">
+                                <span className="text-gray-500">embedding_dim</span>
+                                <span className="text-mq-charcoal font-semibold">768</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -148,7 +176,12 @@ export function MissionControl() {
                         Live Output
                     </h2>
                     <div className="flex-1 min-h-0">
-                        <LiveOutput outputBuffer={outputBuffer} history={history} />
+                        <LiveOutput
+                            outputBuffer={outputBuffer}
+                            history={history}
+                            instruction="Describe what the subject is seeing."
+                            referenceGT="a group of friends watching a game on TV."
+                        />
                     </div>
                 </div>
 
