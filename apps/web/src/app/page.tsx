@@ -1,3 +1,5 @@
+"use client";
+
 import MQHeader from "@/components/MQHeader";
 import dynamic from "next/dynamic";
 
