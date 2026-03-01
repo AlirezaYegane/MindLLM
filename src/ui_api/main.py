@@ -2,6 +2,8 @@ import os
 import glob
 import json
 import asyncio
+import time
+import uuid
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, Request
@@ -60,6 +62,16 @@ class SamplesResponse(BaseModel):
     page_size: int
     total: int
     items: List[SampleItem]
+
+class SessionStartRequest(BaseModel):
+    task: Optional[str] = None
+    subject: Optional[str] = None
+    mode: Optional[str] = None
+    prompt: Optional[str] = None
+    seed: Optional[int] = None
+
+class SessionStopRequest(BaseModel):
+    run_id: str
 
 # ------------------------------------------------------------------------
 # 2. APP SETUP
@@ -130,7 +142,7 @@ def identify_runs() -> Dict[str, RunDetail]:
                         subject=cfg.get("subject"),
                         mode=mode,
                         checkpoint=checkpoint,
-                        status="done",
+                        status=data.get("status", "done"),
                         kind="session"
                     ),
                     config=cfg,
@@ -366,16 +378,17 @@ def get_samples(run_id: str, page: int = 1, page_size: int = 20):
 
 @app.get("/runs/{run_id}/logs/stream")
 async def stream_logs(run_id: str, request: Request):
-    rd = get_run_detail(run_id)
-    log_path = rd.artifacts.log if (rd and rd.artifacts) else None
     
     async def log_generator():
-        # Heartbeat / starting message
-        yield f"event: status\ndata: {json.dumps({'status': 'running'})}\n\n"
+        rd = get_run_detail(run_id)
+        status = rd.run.status if rd else "done"
         
+        # Heartbeat / starting message
+        yield f"event: status\ndata: {json.dumps({'status': status})}\n\n"
+        
+        log_path = rd.artifacts.log if (rd and rd.artifacts) else None
         if log_path and os.path.exists(log_path):
             with open(log_path, "r", encoding="utf-8") as f:
-                # For real logs, read existing text
                 for line in f:
                     msg = line.strip()
                     if msg:
@@ -385,37 +398,94 @@ async def stream_logs(run_id: str, request: Request):
                             "message": msg
                         }
                         yield f"event: log\ndata: {json.dumps(ev)}\n\n"
-                
-                # simulate EOF by trailing if we wanted, but let's just complete
                 yield f"event: status\ndata: {json.dumps({'status': 'done'})}\n\n"
         else:
-            # Fallback mock for demonstration if no log exists
-            ev = {
-                "ts": datetime.now().strftime("%H:%M:%S"),
-                "level": "info",
-                "message": f"No active log file found for run {run_id}. Waiting..."
-            }
-            yield f"event: log\ndata: {json.dumps(ev)}\n\n"
-            
-            for i in range(5):
-                if await request.is_disconnected():
-                    break
-                ev = {
-                    "ts": datetime.now().strftime("%H:%M:%S"),
-                    "level": "info",
-                    "message": f"Simulated log heartbeat {i+1}..."
-                }
+            if status == "running":
+                ev = {"ts": datetime.now().strftime("%H:%M:%S"), "level": "info", "message": f"Session {run_id} running."}
                 yield f"event: log\ndata: {json.dumps(ev)}\n\n"
                 
-                progress = {
-                    "stage": "generating",
-                    "current": i+1,
-                    "total": 5
-                }
-                yield f"event: progress\ndata: {json.dumps(progress)}\n\n"
-                await asyncio.sleep(1.0)
-                
-            yield f"event: status\ndata: {json.dumps({'status': 'done'})}\n\n"
+                i = 0
+                while True:
+                    if await request.is_disconnected():
+                        break
+                        
+                    current_rd = get_run_detail(run_id)
+                    current_status = current_rd.run.status if current_rd else "done"
+                    if current_status != "running":
+                        yield f"event: status\ndata: {json.dumps({'status': 'done'})}\n\n"
+                        ev = {"ts": datetime.now().strftime("%H:%M:%S"), "level": "info", "message": "Session finished."}
+                        yield f"event: log\ndata: {json.dumps(ev)}\n\n"
+                        break
+                        
+                    ev = {"ts": datetime.now().strftime("%H:%M:%S"), "level": "info", "message": f"Simulated log heartbeat {i+1}..."}
+                    yield f"event: log\ndata: {json.dumps(ev)}\n\n"
+                    
+                    progress = {"stage": "generating", "current": (i % 5) + 1, "total": 5}
+                    yield f"event: progress\ndata: {json.dumps(progress)}\n\n"
+                    
+                    try:
+                        paths = get_base_paths()
+                        out_path = os.path.join(paths["ui_exports"], f"{run_id}.json")
+                        if os.path.exists(out_path):
+                            with open(out_path, "r", encoding="utf-8") as f:
+                                data = json.load(f)
+                            if "outputs_history" not in data:
+                                data["outputs_history"] = []
+                            data["outputs_history"].insert(0, {
+                                "text": f"Simulated output token {i}",
+                                "latency_ms": 150 + (i % 5) * 10,
+                                "confidence": 0.5 + (0.01 * (i % 40))
+                            })
+                            with open(out_path, "w", encoding="utf-8") as f:
+                                json.dump(data, f, indent=2)
+                    except Exception:
+                        pass
+                    
+                    i += 1
+                    await asyncio.sleep(1.0)
+            else:
+                yield f"event: status\ndata: {json.dumps({'status': 'done'})}\n\n"
 
     return StreamingResponse(log_generator(), media_type="text/event-stream")
+
+@app.post("/session/start")
+def start_session(req: SessionStartRequest):
+    run_id = f"ui_session_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    paths = get_base_paths()
+    os.makedirs(paths["ui_exports"], exist_ok=True)
+    out_path = os.path.join(paths["ui_exports"], f"{run_id}.json")
+    
+    data = {
+        "run_id": run_id,
+        "status": "running",
+        "session_config": {
+            "task": req.task,
+            "subject": req.subject,
+            "encode_mode": req.mode or "static",
+            "prompt": req.prompt,
+            "seed": req.seed
+        },
+        "replay": {},
+        "outputs_history": [],
+        "latency_summary": {},
+        "timestamps": {"created": time.time()}
+    }
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    return {"run_id": run_id, "status": "running"}
+
+@app.post("/session/stop")
+def stop_session(req: SessionStopRequest):
+    paths = get_base_paths()
+    out_path = os.path.join(paths["ui_exports"], f"{req.run_id}.json")
+    if os.path.exists(out_path):
+        with open(out_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        data["status"] = "done"
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return {"status": "stopped"}
+    else:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Run not found")
 
