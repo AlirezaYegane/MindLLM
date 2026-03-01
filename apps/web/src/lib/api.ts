@@ -44,6 +44,9 @@ export type SampleItem = {
     prediction: string;
     reference: string | null;
     confidence: number | null;
+    explainability?: {
+        regions_topk: { region: string; score: number }[];
+    } | null;
 };
 
 export type SamplesResponse = {

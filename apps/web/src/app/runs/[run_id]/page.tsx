@@ -1,0 +1,299 @@
+"use client";
+
+import { useEffect, useState, useRef } from "react";
+import { getRun, getMetrics, getSamples, getStreamUrl, RunDetail, MetricsResponse, SamplesResponse, SampleItem } from "@/lib/api";
+import MQHeader from "@/components/MQHeader";
+import Link from "next/link";
+import { ArrowLeft, RefreshCw, Terminal, Activity, FileText } from "lucide-react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line } from "recharts";
+
+export default function RunDetailPage({ params }: { params: { run_id: string } }) {
+    const { run_id } = params;
+    const [run, setRun] = useState<RunDetail | null>(null);
+    const [metrics, setMetrics] = useState<MetricsResponse | null>(null);
+    const [samples, setSamples] = useState<SamplesResponse | null>(null);
+    const [selectedSample, setSelectedSample] = useState<SampleItem | null>(null);
+
+    const [logs, setLogs] = useState<{ ts: string, level: string, message: string }[]>([]);
+    const [progress, setProgress] = useState<{ stage: string, current: number, total: number } | null>(null);
+    const [streamStatus, setStreamStatus] = useState<string>("connecting");
+    const logsEndRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        // Fetch initial data
+        Promise.all([
+            getRun(run_id).catch(() => null),
+            getMetrics(run_id).catch(() => null),
+            getSamples(run_id).catch(() => null)
+        ]).then(([r, m, s]) => {
+            setRun(r);
+            setMetrics(m);
+            setSamples(s);
+        });
+
+        // Setup SSE EventSource
+        const es = new EventSource(getStreamUrl(run_id));
+
+        es.addEventListener("log", (e) => {
+            const data = JSON.parse(e.data);
+            setLogs(prev => [...prev, data]);
+            logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        });
+
+        es.addEventListener("progress", (e) => {
+            setProgress(JSON.parse(e.data));
+        });
+
+        es.addEventListener("status", (e) => {
+            const data = JSON.parse(e.data);
+            setStreamStatus(data.status);
+            if (data.status === "done" || data.status === "failed") {
+                es.close();
+            }
+        });
+
+        es.onerror = () => {
+            setStreamStatus("error");
+            es.close();
+        };
+
+        return () => es.close();
+    }, [run_id]);
+
+    if (!run) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
+                <MQHeader />
+                <main className="flex-1 flex items-center justify-center">
+                    <div className="text-center">
+                        <RefreshCw className="w-10 h-10 animate-spin text-mq-red mx-auto mb-4" />
+                        <p className="text-gray-500">Loading run {run_id}...</p>
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
+    const finalMetricsData = metrics?.final ? Object.entries(metrics.final).map(([k, v]) => ({ name: k, value: v })) : [];
+
+    return (
+        <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
+            <MQHeader />
+
+            <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-6">
+
+                {/* Header */}
+                <div>
+                    <Link href="/runs" className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-mq-red mb-4 transition-colors">
+                        <ArrowLeft className="w-4 h-4 mr-1" /> Back to Registry
+                    </Link>
+                    <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                        <div>
+                            <h1 className="text-3xl font-bold text-mq-charcoal tracking-tight flex items-center gap-3">
+                                <FileText className="w-8 h-8 text-mq-red" />
+                                Run Details
+                            </h1>
+                            <p className="text-gray-500 mt-1 font-mono text-sm">{run.run.run_id}</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold shadow-sm ${run.run.status === 'done' ? 'bg-green-100 text-green-800 border border-green-200' :
+                                run.run.status === 'running' ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' :
+                                    'bg-red-100 text-red-800 border border-red-200'
+                                }`}>
+                                {run.run.status.toUpperCase()}
+                            </span>
+                            <span className="text-sm text-gray-400 font-mono">{new Date(run.run.created_at).toLocaleString()}</span>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Top Cards Row */}
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                    <Card title="Task" value={run.run.task || "N/A"} />
+                    <Card title="Dataset" value={run.run.dataset || "N/A"} />
+                    <Card title="Subject" value={run.run.subject || "N/A"} />
+                    <Card title="Mode" value={run.run.mode?.replace('fmri_', '') || "N/A"} className="capitalize" />
+                    <Card title="Seed" value={run.pipeline.seed !== null ? String(run.pipeline.seed) : "N/A"} />
+                </div>
+
+                {/* Middle Row: Charts & Logs */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+                    {/* Charts Area */}
+                    <div className="lg:col-span-2 space-y-6">
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 h-[350px] flex flex-col">
+                            <h3 className="text-lg font-bold text-mq-charcoal mb-4 flex items-center gap-2">
+                                <Activity className="w-5 h-5 text-gray-400" />
+                                Final Metrics
+                            </h3>
+                            {finalMetricsData.length > 0 ? (
+                                <div className="flex-1 min-h-0">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart data={finalMetricsData} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+                                            <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E5E7EB" />
+                                            <XAxis type="number" stroke="#9CA3AF" fontSize={12} />
+                                            <YAxis dataKey="name" type="category" width={100} stroke="#4B5563" fontSize={12} fontWeight={500} />
+                                            <RechartsTooltip cursor={{ fill: 'transparent' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
+                                            <Bar dataKey="value" fill="#A6192E" radius={[0, 4, 4, 0]} barSize={24} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            ) : (
+                                <div className="flex-1 flex items-center justify-center text-gray-400 border-2 border-dashed border-gray-100 rounded-lg">
+                                    No final metrics available
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Logs Terminal Area */}
+                    <div className="bg-[#1E1E1E] rounded-xl shadow-lg border border-gray-800 flex flex-col overflow-hidden h-[350px]">
+                        <div className="bg-[#2D2D2D] px-4 py-2 flex items-center justify-between border-b border-black/50">
+                            <div className="flex items-center gap-2 text-gray-300 text-xs font-mono font-bold tracking-wider">
+                                <Terminal className="w-4 h-4" />
+                                LIVE LOGS
+                            </div>
+                            <div className="flex items-center gap-2">
+                                {streamStatus === 'running' || streamStatus === 'connecting' ? (
+                                    <span className="flex h-2 w-2 relative">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
+                                    </span>
+                                ) : (
+                                    <span className="h-2 w-2 rounded-full bg-gray-500"></span>
+                                )}
+                                <span className="text-[10px] text-gray-400 uppercase">{streamStatus}</span>
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-4 space-y-1 font-mono text-[11px] leading-relaxed">
+                            {logs.map((log, i) => (
+                                <div key={i} className="flex gap-3 hover:bg-white/5 px-1 -mx-1 rounded transition-colors">
+                                    <span className="text-gray-500 shrink-0 select-none">[{log.ts}]</span>
+                                    <span className={`
+                    ${log.level === 'error' ? 'text-red-400' : ''}
+                    ${log.level === 'warn' ? 'text-yellow-400' : ''}
+                    ${log.level === 'success' ? 'text-green-400' : 'text-gray-300'}
+                    break-all
+                  `}>
+                                        {log.message}
+                                    </span>
+                                </div>
+                            ))}
+                            <div ref={logsEndRef} />
+                        </div>
+
+                        {progress && streamStatus !== 'done' && (
+                            <div className="bg-blue-900/30 border-t border-blue-800/50 p-3">
+                                <div className="flex justify-between text-xs font-mono text-blue-200 mb-2 drop-shadow">
+                                    <span className="uppercase tracking-wider font-bold">{progress.stage}</span>
+                                    <span>{progress.current} / {progress.total}</span>
+                                </div>
+                                <div className="h-1.5 w-full bg-black/50 rounded-full overflow-hidden">
+                                    <div
+                                        className="h-full bg-blue-500 rounded-full transition-all duration-300 ease-out"
+                                        style={{ width: `${(progress.current / progress.total) * 100}%` }}
+                                    />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Qualitative Samples Area */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 flex flex-col max-h-[600px]">
+                        <h3 className="text-lg font-bold text-mq-charcoal mb-4">Qualitative Outputs</h3>
+
+                        {samples?.items && samples.items.length > 0 ? (
+                            <div className="flex-1 overflow-y-auto pr-2 space-y-4">
+                                {samples.items.map((sample, i) => {
+                                    const isSelected = selectedSample === sample;
+                                    return (
+                                        <div
+                                            key={i}
+                                            onClick={() => setSelectedSample(sample)}
+                                            className={`bg-gray-50 border rounded-lg p-4 font-serif relative group cursor-pointer transition-colors ${isSelected ? 'border-mq-red bg-red-50/30 shadow-sm' : 'border-gray-100 hover:border-mq-red/30'}`}
+                                        >
+                                            <div className="absolute top-2 right-2 text-[10px] font-mono text-gray-400 font-bold bg-white px-2 py-0.5 rounded shadow-sm border border-gray-100">
+                                                {sample.stimulus_id}
+                                            </div>
+                                            {sample.instruction && (
+                                                <div className="mb-3 text-sm text-gray-500"><span className="font-bold text-gray-700 font-sans mr-2 text-xs uppercase tracking-wide">Instruct:</span> {sample.instruction}</div>
+                                            )}
+                                            <div className="text-lg text-mq-charcoal font-medium leading-relaxed my-2">&quot;{sample.prediction}&quot;</div>
+                                            {sample.reference && (
+                                                <div className="mt-3 text-sm text-gray-500 border-t border-gray-200 pt-2"><span className="font-bold text-gray-700 font-sans mr-2 text-xs uppercase tracking-wide">Ground Truth:</span> {sample.reference}</div>
+                                            )}
+                                            {sample.confidence !== null && (
+                                                <div className="mt-2 text-xs text-gray-400 font-mono">Conf: {sample.confidence.toFixed(2)}</div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className="text-center py-12 text-gray-400 border-2 border-dashed border-gray-100 rounded-lg">
+                                No qualitative samples exported for this run.
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Explainability Studio */}
+                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 flex flex-col">
+                        <h3 className="text-lg font-bold text-mq-charcoal mb-4">Explainability</h3>
+                        <div className="flex-1 relative">
+                            {!selectedSample ? (
+                                <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 border-2 border-dashed border-gray-100 rounded-lg p-8 text-center bg-gray-50/50">
+                                    <Activity className="w-8 h-8 mb-3 text-gray-300" />
+                                    <p>Select a sample from the list to view region attribution and explainability metrics.</p>
+                                </div>
+                            ) : selectedSample.explainability && selectedSample.explainability.regions_topk ? (
+                                <div className="h-full flex flex-col">
+                                    <div className="flex-1 min-h-[300px]">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <BarChart
+                                                data={[...selectedSample.explainability.regions_topk].sort((a, b) => b.score - a.score)}
+                                                layout="vertical"
+                                                margin={{ top: 5, right: 30, left: 100, bottom: 5 }}
+                                            >
+                                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E5E7EB" />
+                                                <XAxis type="number" stroke="#9CA3AF" fontSize={12} domain={[0, 'auto']} />
+                                                <YAxis dataKey="region" type="category" width={140} stroke="#4B5563" fontSize={11} fontWeight={500} interval={0}
+                                                    tickFormatter={(value) => value.length > 20 ? value.substring(0, 20) + '...' : value}
+                                                />
+                                                <RechartsTooltip
+                                                    cursor={{ fill: 'transparent' }}
+                                                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', fontSize: '12px' }}
+                                                    formatter={(value: any) => [Number(value).toFixed(3), 'Score']}
+                                                />
+                                                <Bar dataKey="score" fill="#A6192E" radius={[0, 4, 4, 0]} barSize={20} />
+                                            </BarChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                    <div className="mt-6 pt-4 border-t border-gray-100 text-xs text-gray-500 italic text-center">
+                                        Region attribution is derived from the fMRI encoder&apos;s top-k contributions (session-level).
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="absolute inset-0 flex items-center justify-center text-gray-400 border-2 border-dashed border-gray-100 rounded-lg bg-gray-50/50">
+                                    Explainability not available for this sample.
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+            </main>
+        </div>
+    );
+}
+
+function Card({ title, value, className = "" }: { title: string, value: React.ReactNode, className?: string }) {
+    return (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex flex-col justify-center">
+            <div className="text-xs uppercase tracking-wider font-semibold text-gray-400 mb-1">{title}</div>
+            <div className={`text-lg font-bold text-mq-charcoal truncate ${className}`}>{value}</div>
+        </div>
+    );
+}
