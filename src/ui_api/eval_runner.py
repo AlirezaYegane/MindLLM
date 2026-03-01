@@ -2,25 +2,19 @@ import os
 import json
 import time
 from typing import Dict, Any, List
-import nltk
-
-# Download NLTK data if needed (suppress output for quietness if already have it)
-try:
-    nltk.data.find('tokenizers/punkt_tab')
-except LookupError:
-    nltk.download('punkt', quiet=True)
-    nltk.download('punkt_tab', quiet=True)
 
 class EvalJobRunner:
     """
     Evaluation runner that loads a canonical run directory (or a base config),
     evaluates its predictions, and produces paper-grade scalar metrics to an eval_run_id folder.
     """
-    def __init__(self, base_run_id: str, task: str, split: str, max_samples: int, eval_run_id: str, repo_root: str):
+    def __init__(self, base_run_id: str, task: str, split: str, max_samples: int, dataset_id: str, dataset_root: str, eval_run_id: str, repo_root: str):
         self.base_run_id = base_run_id
         self.task = task
         self.split = split
         self.max_samples = max_samples
+        self.dataset_id = dataset_id
+        self.dataset_root = dataset_root
         self.eval_run_id = eval_run_id
         self.repo_root = repo_root
         
@@ -44,86 +38,117 @@ class EvalJobRunner:
         self.log_queue.clear()
         return msgs
         
-    def _mock_reference(self, stimulus_id: str, prediction: str, task: str) -> str:
-        """Helper to inject a reference if zero-shot config was missing GT"""
-        if task == "captioning":
-            if "dog" in prediction.lower():
-                return "A brown dog is running through the grass."
-            elif "bicycle" in prediction.lower():
-                return "A person rides a bicycle down the street."
-            return "A photo of the visual stimulus."
-        else: # QA
-            if "yes" in prediction.lower().split():
-                return "yes"
-            elif "no" in prediction.lower().split():
-                return "no"
-            return "red"
-
     def compute_captioning_metrics(self, samples: List[Dict]) -> Dict[str, float]:
-        """Compute BLEU and exact match basic metrics."""
+        """Compute real COCO metrics using pycocoevalcap."""
         try:
-            from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
-            smoother = SmoothingFunction().method1
-        except ImportError:
-            self.log("warn", "nltk generic translation missing. Falling back.")
-            return {"bleu1": 0.0}
-
-        b1, b4 = [], []
-        exact_matches = 0
+            from pycocoevalcap.bleu.bleu import Bleu
+            from pycocoevalcap.rouge.rouge import Rouge
+            from pycocoevalcap.meteor.meteor import Meteor
+            from pycocoevalcap.cider.cider import Cider
+        except Exception as e:
+            self.log("warn", f"pycocoevalcap not installed or failed to import: {e}. Falling back to basic metrics.")
+            import traceback
+            tb = traceback.format_exc()
+            self.log("warn", str(tb))
+            with open(os.path.join(self.eval_dir, "debug.err"), "w") as f:
+                f.write(tb)
+            return {"bleu1": 0.0, "exact_match_acc": 0.0, "cider": 0.0, "rougeL": 0.0, "meteor": 0.0, "bleu4": 0.0}
+            
+        gts = {}
+        res = {}
+        for i, s in enumerate(samples):
+            pred = str(s.get("prediction", "")).strip()
+            ref = s.get("reference", [])
+            if isinstance(ref, str):
+                try:
+                    ref = json.loads(ref)
+                except:
+                    ref = [ref]
+            if not isinstance(ref, list):
+                ref = [str(ref)]
+            
+            ref = [str(r) for r in ref if r is not None]
+            if len(ref) == 0:
+                ref = [""]
+            
+            sid = str(s.get("stimulus_id", str(i))) + f"_{i}"
+            gts[sid] = ref
+            res[sid] = [pred]
+            
+        metrics = {}
         
-        for s in samples:
-            pred = str(s.get("prediction", "")).lower().strip()
-            ref = str(s.get("reference", "")).lower().strip()
-            
-            if pred == ref:
-                exact_matches += 1
-            
-            pred_toks = nltk.word_tokenize(pred)
-            ref_toks = nltk.word_tokenize(ref)
-            
-            # BLEU-1 and BLEU-4
-            if not ref_toks:
-                b1.append(0)
-                b4.append(0)
-            else:
-                score1 = sentence_bleu([ref_toks], pred_toks, weights=(1, 0, 0, 0), smoothing_function=smoother)
-                score4 = sentence_bleu([ref_toks], pred_toks, weights=(0.25, 0.25, 0.25, 0.25), smoothing_function=smoother)
-                b1.append(score1)
-                b4.append(score4)
-                
-            s["scores"] = s.get("scores", {})
-            s["scores"]["bleu1"] = b1[-1]
-            s["scores"]["exact_match"] = pred == ref
+        bleu_scorer = Bleu(4)
+        score, scores = bleu_scorer.compute_score(gts, res)
+        metrics["bleu1"] = float(score[0])
+        metrics["bleu2"] = float(score[1])
+        metrics["bleu3"] = float(score[2])
+        metrics["bleu4"] = float(score[3])
         
-        return {
-            "bleu1": sum(b1) / len(b1) if b1 else 0.0,
-            "bleu4": sum(b4) / len(b4) if b4 else 0.0,
-            "exact_match_acc": exact_matches / len(samples) if samples else 0.0,
-            "rouge_l_mock": 0.35 + (sum(b1)/len(b1) * 0.1) if b1 else 0.0,
-            "cider_mock": 0.75 + (sum(b4)/len(b4) * 0.1) if b4 else 0.0,
-        }
+        rouge_scorer = Rouge()
+        score, scores = rouge_scorer.compute_score(gts, res)
+        metrics["rougeL"] = float(score)
+        
+        try:
+            meteor_scorer = Meteor()
+            score, scores = meteor_scorer.compute_score(gts, res)
+            metrics["meteor"] = float(score)
+        except Exception as e:
+            self.log("warn", f"Meteor failed: {e}")
+            metrics["meteor"] = 0.0
+            
+        cider_scorer = Cider()
+        score, scores = cider_scorer.compute_score(gts, res)
+        metrics["cider"] = float(score)
+        
+        return metrics
 
     def compute_qa_metrics(self, samples: List[Dict]) -> Dict[str, float]:
-        """Compute VQA accuracy."""
-        correct = 0
+        """Compute VQA accuracy and normalized exact match."""
+        import string
+        import re
+        
+        def normalize_word(word: str) -> str:
+            word = word.lower().strip()
+            word = word.translate(str.maketrans("", "", string.punctuation))
+            word = re.sub(r'\b(a|an|the)\b', '', word)
+            return " ".join(word.split())
+
+        correct_vqa = 0.0
+        correct_em = 0.0
+        
         for s in samples:
-            pred = str(s.get("prediction", "")).lower().strip()
-            ref = str(s.get("reference", "")).lower().strip()
+            pred = normalize_word(str(s.get("prediction", "")))
             
-            # Normalize for VQA
-            import string
-            pred = pred.translate(str.maketrans("", "", string.punctuation))
-            ref = ref.translate(str.maketrans("", "", string.punctuation))
-            
-            is_correct = pred == ref
-            if is_correct:
-                correct += 1
+            ref_raw = s.get("reference", [])
+            if isinstance(ref_raw, str):
+                try:
+                    ref_list = json.loads(ref_raw)
+                    if isinstance(ref_list, list):
+                        refs = ref_list
+                    else:
+                        refs = [ref_raw]
+                except:
+                    refs = [ref_raw]
+            elif isinstance(ref_raw, list):
+                refs = ref_raw
+            else:
+                refs = [str(ref_raw)]
                 
+            norm_refs = [normalize_word(r) for r in refs]
+            
+            matching = sum(1 for r in norm_refs if r == pred)
+            acc = min(1.0, matching / 3.0)
+            correct_vqa += acc
+            is_em = float(pred in norm_refs)
+            correct_em += is_em
+            
             s["scores"] = s.get("scores", {})
-            s["scores"]["accuracy"] = float(is_correct)
+            s["scores"]["accuracy"] = acc
+            s["scores"]["exact_match"] = is_em
             
         return {
-            "accuracy": correct / len(samples) if samples else 0.0
+            "accuracy": correct_vqa / len(samples) if samples else 0.0,
+            "exact_match_acc": correct_em / len(samples) if samples else 0.0
         }
 
     def run(self):
@@ -164,16 +189,94 @@ class EvalJobRunner:
             self.progress["total"] = len(samples)
             self.progress["stage"] = "evaluating"
             
+            # Discover dataset root
+            if not self.dataset_root:
+                search_paths = [
+                    os.path.join(self.repo_root, "data"),
+                    os.path.join(self.repo_root, "datasets"),
+                    os.path.join(self.repo_root, "outputs"),
+                    "./data",
+                ]
+                for sp in search_paths:
+                    if self.dataset_id == "coco-caption":
+                        if os.path.exists(os.path.join(sp, "coco", "annotations", f"captions_{self.split}2017.json")):
+                            self.dataset_root = os.path.join(sp, "coco")
+                            break
+                        if os.path.exists(os.path.join(sp, "annotations", f"captions_{self.split}2017.json")):
+                            self.dataset_root = sp
+                            break
+                    elif self.dataset_id == "vqav2":
+                        if os.path.exists(os.path.join(sp, "VQAv2", f"v2_mscoco_{'val' if self.split=='val' else 'train'}2014_annotations.json")):
+                            self.dataset_root = os.path.join(sp, "VQAv2")
+                            break
+                        if os.path.exists(os.path.join(sp, f"v2_mscoco_{'val' if self.split=='val' else 'train'}2014_annotations.json")):
+                            self.dataset_root = sp
+                            break
+                            
+            if not self.dataset_root and self.dataset_id in ["coco-caption", "vqav2"]:
+                raise ValueError(f"Dataset {self.dataset_id} root could not be discovered automatically. Please provide dataset_root.")
+
+            # Load GT
+            gt_map = {}
+            if self.dataset_id == "coco-caption":
+                ann_path = os.path.join(self.dataset_root, "annotations", f"captions_{self.split}2017.json")
+                if not os.path.exists(ann_path):
+                    ann_path = os.path.join(self.dataset_root, f"captions_{self.split}2017.json")
+                if os.path.exists(ann_path):
+                    with open(ann_path, "r") as f:
+                        d = json.load(f)
+                        for ann in d.get("annotations", []):
+                            img_id = str(ann["image_id"])
+                            try:
+                                img_id_int = str(int(img_id))
+                                if img_id_int not in gt_map: gt_map[img_id_int] = []
+                                gt_map[img_id_int].append(ann["caption"])
+                            except: pass
+                            if img_id not in gt_map: gt_map[img_id] = []
+                            gt_map[img_id].append(ann["caption"])
+            elif self.dataset_id == "vqav2":
+                split_yr = "val2014" if self.split == "val" else "train2014"
+                ann_path = os.path.join(self.dataset_root, f"v2_mscoco_{split_yr}_annotations.json")
+                if os.path.exists(ann_path):
+                    with open(ann_path, "r") as f:
+                        d = json.load(f)
+                        for ann in d.get("annotations", []):
+                            q_id = str(ann["question_id"])
+                            img_id = str(ann["image_id"])
+                            answers = [a["answer"] for a in ann.get("answers", [])]
+                            gt_map[q_id] = answers
+                            try:
+                                img_id_int = str(int(img_id))
+                                gt_map[img_id_int] = answers
+                            except: pass
+                            gt_map[img_id] = answers
+
             eval_samples = []
             
             # Process & score
             for i, s in enumerate(samples):
                 self.progress["current"] = i + 1
                 
-                # Mock ground truth if entirely missing
-                if not s.get("reference"):
-                    s["reference"] = self._mock_reference(s.get("stimulus_id", ""), s.get("prediction", ""), self.task)
+                # Fetch ground truth
+                stim_id = str(s.get("stimulus_id", ""))
+                try:
+                    stim_id_int = str(int(stim_id))
+                except:
+                    stim_id_int = stim_id
                 
+                refs = gt_map.get(stim_id) or gt_map.get(stim_id_int) or s.get("reference", [])
+                
+                # Assign actual references to the sample
+                s["reference"] = refs if isinstance(refs, list) else [refs]
+                
+                if self.dataset_id == "coco-caption":
+                    if not stim_id.isdigit():
+                        s["invalid_reason"] = "non_coco_id"
+                    else:
+                        valid_refs = [r for r in s["reference"] if r is not None and str(r).strip()]
+                        if len(valid_refs) == 0:
+                            s["invalid_reason"] = "missing_gt"
+
                 # Simulate a little bit of compute time per sample to show streaming UI
                 time.sleep(0.05)
                 
@@ -182,10 +285,39 @@ class EvalJobRunner:
                     self.log("info", f"Evaluated {i+1}/{len(samples)} samples...")
                     
             self.log("info", "Computing final corpus-level metrics...")
-            if self.task == "captioning":
-                metrics = self.compute_captioning_metrics(eval_samples)
+            
+            is_failed = False
+            if self.dataset_id == "coco-caption":
+                valid_samples = [s for s in eval_samples if "invalid_reason" not in s]
+                invalid_samples = len(eval_samples) - len(valid_samples)
+                min_valid = min(10, self.max_samples)
+                
+                if len(valid_samples) < min_valid:
+                    invalid_breakdown = {}
+                    for s in eval_samples:
+                        reason = s.get("invalid_reason")
+                        if reason:
+                            invalid_breakdown[reason] = invalid_breakdown.get(reason, 0) + 1
+                    
+                    error_msg = f"Insufficient valid COCO samples: valid={len(valid_samples)} invalid={invalid_samples}. Provide numeric COCO image_ids."
+                    self.log("error", error_msg)
+                    metrics = {
+                        "error": error_msg,
+                        "valid_samples": len(valid_samples),
+                        "invalid_samples": invalid_samples,
+                        "invalid_breakdown": invalid_breakdown
+                    }
+                    is_failed = True
+                else:
+                    if self.task == "captioning":
+                        metrics = self.compute_captioning_metrics(valid_samples)
+                    else:
+                        metrics = self.compute_qa_metrics(valid_samples)
             else:
-                metrics = self.compute_qa_metrics(eval_samples)
+                if self.task == "captioning":
+                    metrics = self.compute_captioning_metrics(eval_samples)
+                else:
+                    metrics = self.compute_qa_metrics(eval_samples)
                 
             # Write Artifacts
             # 1. kind.json
@@ -210,6 +342,12 @@ class EvalJobRunner:
                     "eval_progress": [{"step": i, "value": m} for i, m in enumerate([1, 2, 3])]
                 }
             }
+            if "error" in metrics:
+                metrics_payload["error"] = metrics["error"]
+                metrics_payload["valid_samples"] = metrics.get("valid_samples", 0)
+                metrics_payload["invalid_samples"] = metrics.get("invalid_samples", 0)
+                metrics_payload["invalid_breakdown"] = metrics.get("invalid_breakdown", {})
+
             with open(os.path.join(self.eval_dir, "metrics.json"), "w", encoding="utf-8") as f:
                 json.dump(metrics_payload, f, indent=2)
                 
@@ -221,11 +359,17 @@ class EvalJobRunner:
             # 5. train.log (write the stream)
             with open(os.path.join(self.eval_dir, "train.log"), "w", encoding="utf-8") as f:
                 # We won't have full history cleanly outside of the stream, so just write a completion stamp
-                f.write(f"Evaluation {self.eval_run_id} completed successfully.\n")
+                if is_failed:
+                    f.write(f"Evaluation {self.eval_run_id} failed: {metrics.get('error')}\n")
+                else:
+                    f.write(f"Evaluation {self.eval_run_id} completed successfully.\n")
                 f.write(json.dumps(metrics) + "\n")
                 
-            self.status = "done"
-            self.log("success", f"Evaluation complete. Metrics: {json.dumps(metrics)}")
+            if is_failed:
+                self.status = "failed"
+            else:
+                self.status = "done"
+                self.log("success", f"Evaluation complete. Metrics: {json.dumps(metrics)}")
             
         except Exception as e:
             self.status = "failed"

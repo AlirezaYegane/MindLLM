@@ -53,8 +53,9 @@ class SampleItem(BaseModel):
     stimulus_id: Optional[str]
     instruction: Optional[str]
     prediction: str
-    reference: Optional[str]
+    reference: Optional[Any]
     confidence: Optional[float]
+    invalid_reason: Optional[str] = None
     explainability: Optional[Dict[str, Any]] = None
 
 class SamplesResponse(BaseModel):
@@ -75,9 +76,11 @@ class SessionStopRequest(BaseModel):
 
 class EvalStartRequest(BaseModel):
     base_run_id: str
-    task: str # "captioning" | "qa"
+    task: str # "captioning" | "qa" | "vqa"
     split: str # "val" | "test"
     max_samples: Optional[int] = 200
+    dataset_id: str # "coco-caption" | "vqav2" | "bit-qa"
+    dataset_root: Optional[str] = None
     eval_run_id: Optional[str] = None
 
 # ------------------------------------------------------------------------
@@ -299,6 +302,8 @@ def get_metrics(run_id: str):
             # New canonical format
             with open(rd.artifacts.metrics, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if "final" in data:
+                ret.final.update(data["final"])
             if "latency" in data and isinstance(data["latency"], dict) and "mean" in data["latency"]:
                 ret.final["latency_ms_mean"] = data["latency"].get("mean")
                 ret.final["latency_ms_p50"] = data["latency"].get("p50")
@@ -308,8 +313,8 @@ def get_metrics(run_id: str):
             if "confidence_mean" in data:
                 ret.final["confidence_mean"] = data.get("confidence_mean")
             if "compression" in data and "baseline" in data["compression"]:
-                 ret.final["cider"] = data["compression"]["baseline"].get("cider")
-                 ret.final["bleu4"] = data["compression"]["baseline"].get("bleu4")
+                 if "cider" not in ret.final: ret.final["cider"] = data["compression"]["baseline"].get("cider")
+                 if "bleu4" not in ret.final: ret.final["bleu4"] = data["compression"]["baseline"].get("bleu4")
         elif rd.artifacts.metrics.endswith(".json"):
             # Legacy ui_exports format
             with open(rd.artifacts.metrics, "r", encoding="utf-8") as f:
@@ -540,6 +545,8 @@ async def start_eval(req: EvalStartRequest):
         task=req.task,
         split=req.split,
         max_samples=req.max_samples,
+        dataset_id=req.dataset_id,
+        dataset_root=req.dataset_root,
         eval_run_id=eval_run_id,
         repo_root=PROJECT_ROOT
     )
