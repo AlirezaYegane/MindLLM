@@ -73,6 +73,13 @@ class SessionStartRequest(BaseModel):
 class SessionStopRequest(BaseModel):
     run_id: str
 
+class EvalStartRequest(BaseModel):
+    base_run_id: str
+    task: str # "captioning" | "qa"
+    split: str # "val" | "test"
+    max_samples: Optional[int] = 200
+    eval_run_id: Optional[str] = None
+
 # ------------------------------------------------------------------------
 # 2. APP SETUP
 # ------------------------------------------------------------------------
@@ -248,7 +255,15 @@ def get_run_detail(run_id: str) -> Optional[RunDetail]:
     return runs.get(run_id)
 
 # ------------------------------------------------------------------------
-# 4. ENDPOINTS
+# 4. JOBS STATE & RUNNER
+# ------------------------------------------------------------------------
+from .eval_runner import EvalJobRunner
+
+# In-memory job registry: job_id -> EvalJobRunner
+JOBS: Dict[str, EvalJobRunner] = {}
+
+# ------------------------------------------------------------------------
+# 5. ENDPOINTS
 # ------------------------------------------------------------------------
 
 @app.get("/health")
@@ -514,4 +529,85 @@ def stop_session(req: SessionStopRequest):
     # And run sync for it to appear in runs/ directory. We're omitting it here to keep things simple
     # It will automatically sync on the next app restart or run scan from the UI.
     return {"status": "stopped"}
+
+@app.post("/eval/start")
+async def start_eval(req: EvalStartRequest):
+    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    eval_run_id = req.eval_run_id or f"eval_{req.base_run_id}_{int(time.time())}"
+    
+    runner = EvalJobRunner(
+        base_run_id=req.base_run_id,
+        task=req.task,
+        split=req.split,
+        max_samples=req.max_samples,
+        eval_run_id=eval_run_id,
+        repo_root=PROJECT_ROOT
+    )
+    
+    JOBS[job_id] = runner
+    
+    # Run in background
+    def bg_task():
+        runner.run()
+        
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(None, bg_task)
+    
+    return {
+        "eval_run_id": eval_run_id,
+        "job_id": job_id,
+        "status": "running"
+    }
+
+@app.get("/jobs/{job_id}")
+def get_job_status(job_id: str):
+    if job_id not in JOBS:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Job not found")
+        
+    runner = JOBS[job_id]
+    return {
+        "job_id": job_id,
+        "status": runner.status,
+        "stage": runner.progress["stage"],
+        "current": runner.progress["current"],
+        "total": runner.progress["total"],
+        "eval_run_id": runner.eval_run_id
+    }
+
+@app.get("/jobs/{job_id}/stream")
+async def stream_job(job_id: str, request: Request):
+    if job_id not in JOBS:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Job not found")
+        
+    async def log_generator():
+        runner = JOBS[job_id]
+        
+        while True:
+            if await request.is_disconnected():
+                break
+                
+            # Yield new logs
+            logs = runner.extract_logs()
+            for log in logs:
+                yield f"event: log\ndata: {json.dumps(log)}\n\n"
+                
+            # Yield progress
+            yield f"event: progress\ndata: {json.dumps(runner.progress)}\n\n"
+            
+            # Yield status
+            yield f"event: status\ndata: {json.dumps({'status': runner.status})}\n\n"
+            
+            if runner.status in ["done", "failed"]:
+                # Force one final extraction to make sure nothing was missed exactly as it finishes
+                final_logs = runner.extract_logs()
+                for log in final_logs:
+                    yield f"event: log\ndata: {json.dumps(log)}\n\n"
+                break
+                
+            await asyncio.sleep(0.5)
+            
+    return StreamingResponse(log_generator(), media_type="text/event-stream")
+
 
