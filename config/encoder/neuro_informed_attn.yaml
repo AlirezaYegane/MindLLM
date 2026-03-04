@@ -5,3 +5,8 @@ pe_method: gauss
 token_dim: 1024
 hidden_dim: 1024
 n_mlp_layers: 4
+# --- ROI Virtual Lesion (Day1) ---
+lesion_mode: none            # none | roi_zero | random_size_matched
+lesion_roi: null             # floc-faces | floc-places | prf-visualrois | ...
+lesion_seed: 42
+lesion_value: 0.0

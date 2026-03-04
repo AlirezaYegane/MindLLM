@@ -80,8 +80,31 @@ class NeuroscienceInformedAttention(MaskRegistered):
         act_first=False,
         n_mlp_layers=4,
         norm_type="ln",
+        **kwargs,
     ):
         super().__init__()
+        # --- ROI Virtual Lesion (auto-patch) ---
+        lesion_mode = kwargs.pop('lesion_mode', 'none')
+        lesion_roi = kwargs.pop('lesion_roi', None)
+        lesion_seed = kwargs.pop('lesion_seed', 42)
+        lesion_value = kwargs.pop('lesion_value', 0.0)
+
+        self.lesion_mode = str(lesion_mode)
+        self.lesion_roi = lesion_roi
+        self.lesion_seed = int(lesion_seed)
+        self.lesion_value = float(lesion_value)
+        self._lesion_logged = set()
+        self._lesion_cache = {}
+
+        valid_modes = {'none', 'roi_zero', 'random_size_matched'}
+        if self.lesion_mode not in valid_modes:
+            raise ValueError(f"Invalid lesion_mode={self.lesion_mode}. Choose from {sorted(valid_modes)}")
+        if self.lesion_mode != 'none' and self.lesion_roi is None:
+            raise ValueError("lesion_roi must be set when lesion_mode != 'none'")
+
+        if kwargs:
+            raise TypeError(f"Unexpected extra args in NeuroscienceInformedAttention: {sorted(kwargs.keys())}")
+        # --- end ROI Virtual Lesion ---
         self.n_fmri_tokens = n_fmri_tokens
         self.pe_method = pe_method
         out_dim = n_fmri_tokens * token_dim
@@ -191,13 +214,88 @@ class NeuroscienceInformedAttention(MaskRegistered):
             )
         self.region_feature_project = nn.Linear(roi_embed_dim * len(rois) + rank, rank)
 
+    def _resolve_subject_id(self, subject) -> int:
+        # subject may be int, 'subject_1', ['subject_1'], etc.
+        if isinstance(subject, list) and subject:
+            subject = subject[0]
+        s = str(subject)
+        digits = ''.join(ch for ch in s if ch.isdigit())
+        if not digits:
+            raise ValueError(f"Could not parse subject id from: {subject}")
+        return int(digits)
+
+    def _get_roi_tensor(self, subject) -> 'torch.Tensor':
+        roi_key = str(self.lesion_roi).replace('-', '_')
+        sid = self._resolve_subject_id(subject)
+        # Search registered buffers for something like roi_<roi_key>...<sid>
+        cand = [k for k in self._buffers.keys() if k.startswith('roi_') and roi_key in k and str(sid) in k]
+        if not cand:
+            raise RuntimeError(f"ROI buffer not found for roi={self.lesion_roi} (key={roi_key}) subject={sid}. Available roi buffers: {[k for k in self._buffers.keys() if k.startswith('roi_')][:20]}")
+        return self._buffers[cand[0]]
+
+    def _build_lesion_mask_1d(self, voxels_2d: 'torch.Tensor', subject, visual_mask_3d: 'torch.Tensor') -> 'torch.Tensor':
+        L = int(voxels_2d.size(1))
+        dev = str(voxels_2d.device)
+        cache_key = (self.lesion_mode, str(self.lesion_roi), str(subject), self.lesion_seed, L, dev)
+        if cache_key in self._lesion_cache:
+            return self._lesion_cache[cache_key]
+
+        roi = self._get_roi_tensor(subject)
+        roi_mask = (roi[visual_mask_3d] > 0).to(device=voxels_2d.device)  # (L,)
+        n_roi = int(roi_mask.sum().item())
+        if n_roi <= 0:
+            raise RuntimeError(f"ROI {self.lesion_roi} has 0 voxels after visual mask for subject={subject}")
+
+        if self.lesion_mode == 'roi_zero':
+            lesion_mask = roi_mask
+        elif self.lesion_mode == 'random_size_matched':
+            # deterministic randperm (CPU generator) -> move to device
+            g = __import__('torch').Generator()
+            g.manual_seed(self.lesion_seed)
+            perm_cpu = __import__('torch').randperm(L, generator=g)[:n_roi]
+            perm = perm_cpu.to(device=voxels_2d.device)
+            lesion_mask = __import__('torch').zeros(L, dtype=__import__('torch').bool, device=voxels_2d.device)
+            lesion_mask[perm] = True
+        else:
+            raise ValueError(f"Invalid lesion_mode={self.lesion_mode}")
+
+        self._lesion_cache[cache_key] = lesion_mask
+        return lesion_mask
+
+    def _apply_lesion(self, voxels_2d: 'torch.Tensor', subject, visual_mask_3d: 'torch.Tensor') -> 'torch.Tensor':
+        if self.lesion_mode == 'none':
+            return voxels_2d
+        lesion_mask = self._build_lesion_mask_1d(voxels_2d, subject, visual_mask_3d)
+        B, L = voxels_2d.shape
+        n_les = int(lesion_mask.sum().item())
+        frac = n_les / float(L)
+        log_key = (self.lesion_mode, str(self.lesion_roi), str(subject), self.lesion_seed, L)
+        if log_key not in self._lesion_logged:
+            __import__('logging').info(
+                f"[ROI-LESION] mode={self.lesion_mode} roi={self.lesion_roi} subject={subject} seed={self.lesion_seed} "
+                f"lesioned={n_les}/{L} ({frac:.3%}) value={self.lesion_value}"
+            )
+            self._lesion_logged.add(log_key)
+        return voxels_2d.masked_fill(lesion_mask.unsqueeze(0).expand(B, -1), float(self.lesion_value))
+
     def forward(self, voxels, **kwargs):
+        if not hasattr(self, '_roi_lesion_debug_logged'):
+            import logging
+            logging.info(f"[ROI-LESION-DEBUG] lesion_mode={getattr(self,'lesion_mode',None)} lesion_roi={getattr(self,'lesion_roi',None)} lesion_seed={getattr(self,'lesion_seed',None)}")
+            logging.info(f"[ROI-LESION-DEBUG] kwargs keys={list(kwargs.keys())}")
+            self._roi_lesion_debug_logged = True
         B = voxels.size(0)
-        subject = safe_get_source(kwargs["subject"])
-        mask = self.get_mask(kwargs["subject"])
+
+        subj_arg = kwargs.get("subject", kwargs.get("subjects", None))
+        if subj_arg is None:
+            raise ValueError("forward() requires 'subject' (or 'subjects') in kwargs")
+
+        subject = safe_get_source(subj_arg)
+        mask = self.get_mask(subj_arg)
 
         if voxels.dim() > 2:
             voxels = voxels.masked_select(mask.unsqueeze(0)).view(B, -1)
+            voxels = self._apply_lesion(voxels, subject=subject, visual_mask_3d=mask)
         if self.pe_method == "sin":
             coords1, coords2, coords3 = map(
                 lambda x: self.coords_encoding(
